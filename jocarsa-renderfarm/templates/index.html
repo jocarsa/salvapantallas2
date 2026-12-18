@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Renderfarm · Monitor</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><div class="mark" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>jocarsa <span class="brand-sep">/</span> renderfarm</strong><small>Web video rendering</small></div></div>
+    <div class="top-right"><span id="connection" class="connection"><i></i> Connecting</span><span id="updated" class="muted"></span></div>
+  </header>
+  <main>
+    <div class="heading"><div><h1>Render queue</h1><p>Monitor your HTML and website video jobs.</p></div><div id="worker" class="worker-chip"><span class="status-dot"></span><span>Checking worker</span></div></div>
+    <section class="metrics" aria-label="Queue totals">
+      <button class="metric" data-filter="pending"><span>Pending</span><strong id="count-pending">—</strong><small id="queued-time">Queued duration</small></button>
+      <button class="metric live" data-filter="rendering"><span>Rendering</span><strong id="count-rendering">—</strong><small>Active jobs</small></button>
+      <button class="metric" data-filter="completed"><span>Completed</span><strong id="count-completed">—</strong><small>Videos ready</small></button>
+      <button class="metric" data-filter="failed"><span>Failed</span><strong id="count-failed">—</strong><small>Needs attention</small></button>
+    </section>
+    <section class="active-panel panel" aria-label="Active render">
+      <div class="active-head"><div><p class="eyebrow">CURRENT RENDER</p><h2 id="active-name">Waiting for a job</h2><p id="active-meta" class="muted">The worker will pick up the next job automatically.</p></div><span class="tag pending" id="active-stage">Idle</span></div>
+      <div class="progress-line"><div class="progress"><div id="active-bar"></div></div><strong id="active-pct">0%</strong></div>
+      <div class="render-stats"><div><span>Frames</span><strong id="active-frames">—</strong></div><div><span>Capture rate</span><strong id="active-fps">—</strong></div><div><span>Render speed</span><strong id="active-speed">—</strong></div><div><span>ETA</span><strong id="active-eta">—</strong></div><div><span>Output size</span><strong id="active-bytes">—</strong></div></div>
+    </section>
+    <div class="workspace">
+      <section class="panel queue-panel">
+        <div class="section-head"><h2>Jobs <span id="job-total" class="muted"></span></h2><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search jobs" aria-label="Search jobs"></label></div>
+        <nav class="filters" aria-label="Job status"><button class="selected" data-filter="all">All</button><button data-filter="pending">Pending</button><button data-filter="rendering">Rendering</button><button data-filter="completed">Completed</button><button data-filter="failed">Failed</button><button data-filter="cancelled">Cancelled</button></nav>
+        <div class="table-scroll"><table><thead><tr><th>Job / source</th><th>Resolution</th><th>Duration</th><th>Status</th><th>Progress</th></tr></thead><tbody id="jobs"></tbody></table><div id="empty" class="empty">Loading render queue…</div></div>
+        <div id="limit-note" class="table-note" hidden>Showing up to 1,000 jobs, with active and pending jobs first.</div>
+      </section>
+      <aside class="panel details-panel" aria-label="Job details">
+        <div class="section-head"><h2>Job details</h2><span id="detail-id" class="muted"></span></div>
+        <div id="details-empty" class="empty">Select a job to inspect its progress, logs, or finished video.</div>
+        <div id="details" hidden>
+          <h3 id="detail-name"></h3><span id="detail-status" class="tag"></span>
+          <dl id="detail-data"></dl>
+          <div id="detail-error" class="error" hidden></div>
+          <section id="preview" hidden><h3>Video preview</h3><video id="video" controls preload="metadata" playsinline></video><a id="download" class="download">Download MP4 <span aria-hidden="true">↓</span></a></section>
+          <section class="log-section"><h3>Recent log</h3><pre id="log">No log available.</pre></section>
+        </div>
+      </aside>
+    </div>
+    <section class="cli"><div><h2>Submit a job from your terminal</h2><p>Jobs are processed automatically, in order.</p></div><code id="command">python render_queue.py add animation.html 1920 1080 60</code><button id="copy" class="copy">Copy</button></section>
+  </main>
+  <footer><span>Renderfarm</span><span>Live monitor · auto-refresh every 2 seconds</span></footer>
+</body>
+</html>

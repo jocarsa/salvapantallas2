@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Renderfarm example</title><style>body{margin:0;overflow:hidden;background:#0b141c}canvas{display:block;width:100vw;height:100vh}</style></head>
+<body><canvas></canvas><script>
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+function resize(){canvas.width=innerWidth;canvas.height=innerHeight;}
+resize();addEventListener('resize',resize);
+function render(t){
+  const w=canvas.width,h=canvas.height,s=t/1000;
+  ctx.fillStyle='#0b141c';ctx.fillRect(0,0,w,h);
+  for(let i=0;i<56;i++){
+    const a=i/56*Math.PI*2+s*.28, r=Math.min(w,h)*(.22+.095*Math.sin(s*1.6+i*.37));
+    const x=w/2+Math.cos(a)*r,y=h/2+Math.sin(a)*r;
+    ctx.beginPath();ctx.arc(x,y,Math.max(2,Math.min(w,h)*.007),0,Math.PI*2);
+    ctx.fillStyle=`hsl(${155+i*2}, 70%, 62%)`;ctx.fill();
+  }
+  ctx.font=`600 ${Math.max(14,Math.min(w,h)*.045)}px system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#e7eee9';ctx.fillText('renderfarm',w/2,h/2);
+  ctx.font=`${Math.max(10,Math.min(w,h)*.018)}px monospace`;ctx.fillStyle='#8ba8ae';ctx.fillText(s.toFixed(2)+' s',w/2,h/2+Math.min(w,h)*.05);
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+</script></body></html>

@@ -1,0 +1,15 @@
+[Unit]
+Description=Jocarsa Renderfarm Queue Worker
+
+[Service]
+Type=simple
+WorkingDirectory=%h/jocarsa-renderfarm
+ExecStart=%h/jocarsa-renderfarm/.venv/bin/python -u %h/jocarsa-renderfarm/render_queue.py worker
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=30
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
