@@ -38,8 +38,19 @@ struct Params {
     float radio_inicial = 8.0f;
 
     float noise_strength = 0.22f;
-    float noise_scale = 1.7f;
+    float noise_scale = 0.45f;
     int noise_octaves = 4;
+
+    // Nuevo:
+    // El ruido ya no depende de toda la profundidad absoluta del túnel.
+    // Se calcula como un bloque rectangular repetible:
+    // eje horizontal = lado/angularidad del anillo
+    // eje vertical   = profundidad local dentro del bloque
+    int noise_block_depth = 96;
+
+    // 0 = automatic.
+    // Automatic value keeps the noise cells close to square on the tunnel wall.
+    float noise_depth_aspect = 0.0f;
 
     float light_radius = 460.0f;
     float light_falloff_power = 2.6f;
@@ -61,6 +72,40 @@ struct Params {
     float margin_x = 420.0f;
     float margin_y = 260.0f;
     float return_force = 1.8f;
+
+    // =====================================================
+    // CAMERA MOTION
+    // =====================================================
+    // Rotation amplitudes are expressed in radians.
+    // Suggested subtle values: 0.01 - 0.06.
+    float camera_rot_x_amp = 0.020f;
+    float camera_rot_y_amp = 0.026f;
+    float camera_rot_z_amp = 0.018f;
+
+    float camera_rot_x_freq = 0.37f;
+    float camera_rot_y_freq = 0.29f;
+    float camera_rot_z_freq = 0.19f;
+
+    float camera_rot_x_phase = 0.0f;
+    float camera_rot_y_phase = 1.7f;
+    float camera_rot_z_phase = 3.1f;
+
+    // Movement amplitudes are expressed in screen/depth units.
+    // X/Y are pixels. Z is virtual depth units.
+    float camera_move_x_amp = 38.0f;
+    float camera_move_y_amp = 24.0f;
+    float camera_move_z_amp = 90.0f;
+
+    float camera_move_x_freq = 0.23f;
+    float camera_move_y_freq = 0.31f;
+    float camera_move_z_freq = 0.17f;
+
+    float camera_move_x_phase = 0.4f;
+    float camera_move_y_phase = 2.2f;
+    float camera_move_z_phase = 1.1f;
+
+    // Higher value = weaker perspective distortion.
+    float camera_focal_length = 2200.0f;
 
     int preview_frame = 100;
 };
@@ -129,6 +174,21 @@ float light_screen_y = 0.0f;
 float radio_luz_visual = 10.0f;
 
 // =========================================================
+// CAMERA STATE
+// =========================================================
+
+float camera_rot_x = 0.0f;
+float camera_rot_y = 0.0f;
+float camera_rot_z = 0.0f;
+
+float camera_move_x = 0.0f;
+float camera_move_y = 0.0f;
+float camera_move_z = 0.0f;
+
+float light_camera_x = 0.0f;
+float light_camera_y = 0.0f;
+
+// =========================================================
 // CUDA MEMORY
 // =========================================================
 
@@ -142,6 +202,15 @@ FaceGPU* d_faces = nullptr;
 
 float clampf(float v, float a, float b) {
     return std::max(a, std::min(b, v));
+}
+
+float smoothstep01(float t) {
+    t = clampf(t, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+float lerp(float a, float b, float t) {
+    return a + (b - a) * t;
 }
 
 Vec3 make_vec3(float x, float y, float z) {
@@ -251,6 +320,8 @@ void cargar_params(const std::string& filename) {
             else if (key == "noise_strength") params.noise_strength = to_f();
             else if (key == "noise_scale") params.noise_scale = to_f();
             else if (key == "noise_octaves") params.noise_octaves = to_i();
+            else if (key == "noise_block_depth") params.noise_block_depth = to_i();
+            else if (key == "noise_depth_aspect") params.noise_depth_aspect = to_f();
 
             else if (key == "light_radius") params.light_radius = to_f();
             else if (key == "light_falloff_power") params.light_falloff_power = to_f();
@@ -273,6 +344,32 @@ void cargar_params(const std::string& filename) {
             else if (key == "margin_y") params.margin_y = to_f();
             else if (key == "return_force") params.return_force = to_f();
 
+            else if (key == "camera_rot_x_amp") params.camera_rot_x_amp = to_f();
+            else if (key == "camera_rot_y_amp") params.camera_rot_y_amp = to_f();
+            else if (key == "camera_rot_z_amp") params.camera_rot_z_amp = to_f();
+
+            else if (key == "camera_rot_x_freq") params.camera_rot_x_freq = to_f();
+            else if (key == "camera_rot_y_freq") params.camera_rot_y_freq = to_f();
+            else if (key == "camera_rot_z_freq") params.camera_rot_z_freq = to_f();
+
+            else if (key == "camera_rot_x_phase") params.camera_rot_x_phase = to_f();
+            else if (key == "camera_rot_y_phase") params.camera_rot_y_phase = to_f();
+            else if (key == "camera_rot_z_phase") params.camera_rot_z_phase = to_f();
+
+            else if (key == "camera_move_x_amp") params.camera_move_x_amp = to_f();
+            else if (key == "camera_move_y_amp") params.camera_move_y_amp = to_f();
+            else if (key == "camera_move_z_amp") params.camera_move_z_amp = to_f();
+
+            else if (key == "camera_move_x_freq") params.camera_move_x_freq = to_f();
+            else if (key == "camera_move_y_freq") params.camera_move_y_freq = to_f();
+            else if (key == "camera_move_z_freq") params.camera_move_z_freq = to_f();
+
+            else if (key == "camera_move_x_phase") params.camera_move_x_phase = to_f();
+            else if (key == "camera_move_y_phase") params.camera_move_y_phase = to_f();
+            else if (key == "camera_move_z_phase") params.camera_move_z_phase = to_f();
+
+            else if (key == "camera_focal_length") params.camera_focal_length = to_f();
+
             else if (key == "preview_frame") params.preview_frame = to_i();
         }
         catch (...) {
@@ -294,11 +391,29 @@ void cargar_params(const std::string& filename) {
     params.max_capas = std::max(2, params.max_capas);
 
     params.noise_octaves = std::max(1, std::min(params.noise_octaves, 8));
+    params.noise_block_depth = std::max(2, params.noise_block_depth);
+
+    // Evita valores accidentales enormes, por ejemplo 11111111,
+    // que destruyen la continuidad visual del ruido.
+    params.noise_scale = clampf(params.noise_scale, 0.01f, 4.0f);
+    params.noise_strength = clampf(params.noise_strength, 0.0f, 0.95f);
+    params.noise_depth_aspect = std::max(0.0f, params.noise_depth_aspect);
+
+    params.camera_rot_x_amp = clampf(params.camera_rot_x_amp, -0.50f, 0.50f);
+    params.camera_rot_y_amp = clampf(params.camera_rot_y_amp, -0.50f, 0.50f);
+    params.camera_rot_z_amp = clampf(params.camera_rot_z_amp, -0.50f, 0.50f);
+
+    params.camera_move_x_amp = clampf(params.camera_move_x_amp, -1000.0f, 1000.0f);
+    params.camera_move_y_amp = clampf(params.camera_move_y_amp, -1000.0f, 1000.0f);
+    params.camera_move_z_amp = clampf(params.camera_move_z_amp, -1500.0f, 1500.0f);
+
+    params.camera_focal_length = clampf(params.camera_focal_length, 300.0f, 10000.0f);
+
     params.preview_frame = std::max(0, params.preview_frame);
 }
 
 // =========================================================
-// FRACTAL NOISE
+// FRACTAL / TILED NOISE
 // =========================================================
 
 float hash_noise(float x, float y, float z) {
@@ -311,18 +426,117 @@ float hash_noise(float x, float y, float z) {
     return n - std::floor(n);
 }
 
-float fractal_noise(float x, float y, float z) {
+float tiled_hash_2d(int x, int y, int w, int h, int octave) {
+    x = ((x % w) + w) % w;
+    y = ((y % h) + h) % h;
+
+    float fx = float(x + octave * 101);
+    float fy = float(y + octave * 193);
+
+    return hash_noise(
+        fx,
+        fy,
+        float(octave) * 17.0f
+    );
+}
+
+float tiled_value_noise_2d(float x, float y, int w, int h, int octave) {
+    int x0 = int(std::floor(x));
+    int y0 = int(std::floor(y));
+
+    int x1 = x0 + 1;
+    int y1 = y0 + 1;
+
+    float tx = x - float(x0);
+    float ty = y - float(y0);
+
+    tx = smoothstep01(tx);
+    ty = smoothstep01(ty);
+
+    float n00 =
+        tiled_hash_2d(
+            x0,
+            y0,
+            w,
+            h,
+            octave
+        );
+
+    float n10 =
+        tiled_hash_2d(
+            x1,
+            y0,
+            w,
+            h,
+            octave
+        );
+
+    float n01 =
+        tiled_hash_2d(
+            x0,
+            y1,
+            w,
+            h,
+            octave
+        );
+
+    float n11 =
+        tiled_hash_2d(
+            x1,
+            y1,
+            w,
+            h,
+            octave
+        );
+
+    float nx0 =
+        lerp(
+            n00,
+            n10,
+            tx
+        );
+
+    float nx1 =
+        lerp(
+            n01,
+            n11,
+            tx
+        );
+
+    return lerp(
+        nx0,
+        nx1,
+        ty
+    );
+}
+
+float tiled_fractal_noise_2d(float x, float y, int w, int h) {
     float total = 0.0f;
     float amp = 1.0f;
     float freq = 1.0f;
     float norm = 0.0f;
 
     for (int i = 0; i < params.noise_octaves; i++) {
-        total += hash_noise(
-            x * freq,
-            y * freq,
-            z * freq
-        ) * amp;
+        int ow =
+            std::max(
+                2,
+                w * (1 << i)
+            );
+
+        int oh =
+            std::max(
+                2,
+                h * (1 << i)
+            );
+
+        total +=
+            tiled_value_noise_2d(
+                x * freq,
+                y * freq,
+                ow,
+                oh,
+                i
+            ) * amp;
 
         norm += amp;
 
@@ -338,17 +552,55 @@ float fractal_noise(float x, float y, float z) {
 // =========================================================
 
 void crear_ruido_capa(Capa& capa, int ring_id) {
+    int block_w =
+        params.num_lados;
+
+    int block_h =
+        params.noise_block_depth;
+
+    // Una celda horizontal equivale al arco de un lado del poligono.
+    // Una celda vertical equivale al avance radial entre dos capas.
+    // Para que el patron no quede estirado, el eje vertical del ruido
+    // se corrige con la relacion fisica aproximada:
+    // avance_radial / arco_lateral = ((expansion - 1) * lados) / (2*pi)
+    float automatic_depth_aspect =
+        ((params.velocidad_expansion - 1.0f) * float(params.num_lados)) /
+        (2.0f * float(M_PI));
+
+    automatic_depth_aspect =
+        clampf(
+            automatic_depth_aspect,
+            0.05f,
+            4.0f
+        );
+
+    float depth_aspect =
+        params.noise_depth_aspect > 0.0f
+            ? params.noise_depth_aspect
+            : automatic_depth_aspect;
+
+    float v =
+        float(ring_id) *
+        depth_aspect;
+
+    // El alto del bloque se mide en las mismas unidades metricas corregidas.
+    int tile_h =
+        std::max(
+            2,
+            int(std::round(float(block_h) * depth_aspect))
+        );
+
     for (int j = 0; j < params.num_lados; j++) {
-        float a =
-            (float(j) / float(params.num_lados)) *
-            2.0f *
-            float(M_PI);
+        float u =
+            float(j);
 
-        float x = std::cos(a) * params.noise_scale;
-        float y = std::sin(a) * params.noise_scale;
-        float z = ring_id * 0.08f;
-
-        float n = fractal_noise(x, y, z);
+        float n =
+            tiled_fractal_noise_2d(
+                u * params.noise_scale,
+                v * params.noise_scale,
+                block_w,
+                tile_h
+            );
 
         capa.noise[j] =
             (n - 0.5f) *
@@ -411,12 +663,14 @@ void actualizar_luz(float t) {
         float(capas.size() - 1);
 
     int idx0 = int(std::floor(pos));
-    int idx1 = std::min(
-        idx0 + 1,
-        int(capas.size() - 1)
-    );
+    int idx1 =
+        std::min(
+            idx0 + 1,
+            int(capas.size() - 1)
+        );
 
-    float ti = pos - float(idx0);
+    float ti =
+        pos - float(idx0);
 
     Capa& c0 = capas[idx0];
     Capa& c1 = capas[idx1];
@@ -453,12 +707,84 @@ void actualizar_luz(float t) {
 }
 
 // =========================================================
+// CAMERA UPDATE / PROJECTION
+// =========================================================
+
+void actualizar_camara(float t) {
+    camera_rot_x =
+        params.camera_rot_x_amp *
+        std::sin(t * params.camera_rot_x_freq + params.camera_rot_x_phase);
+
+    camera_rot_y =
+        params.camera_rot_y_amp *
+        std::cos(t * params.camera_rot_y_freq + params.camera_rot_y_phase);
+
+    camera_rot_z =
+        params.camera_rot_z_amp *
+        std::sin(t * params.camera_rot_z_freq + params.camera_rot_z_phase);
+
+    camera_move_x =
+        params.camera_move_x_amp *
+        std::sin(t * params.camera_move_x_freq + params.camera_move_x_phase);
+
+    camera_move_y =
+        params.camera_move_y_amp *
+        std::cos(t * params.camera_move_y_freq + params.camera_move_y_phase);
+
+    camera_move_z =
+        params.camera_move_z_amp *
+        std::sin(t * params.camera_move_z_freq + params.camera_move_z_phase);
+}
+
+Vec2 proyectar_camara(Vec3 p, float zscale) {
+    // Convert screen-space tunnel coordinates into a centered virtual camera space.
+    float x = p.x - centrox - camera_move_x;
+    float y = p.y - centroy - camera_move_y;
+    float z = p.z - zscale * 0.5f - camera_move_z;
+
+    // Inverse camera rotation, applied in X/Y/Z order.
+    float cx = std::cos(-camera_rot_x);
+    float sx = std::sin(-camera_rot_x);
+
+    float cy = std::cos(-camera_rot_y);
+    float sy = std::sin(-camera_rot_y);
+
+    float cz = std::cos(-camera_rot_z);
+    float sz = std::sin(-camera_rot_z);
+
+    float y1 = y * cx - z * sx;
+    float z1 = y * sx + z * cx;
+    float x1 = x;
+
+    float x2 = x1 * cy + z1 * sy;
+    float z2 = -x1 * sy + z1 * cy;
+    float y2 = y1;
+
+    float x3 = x2 * cz - y2 * sz;
+    float y3 = x2 * sz + y2 * cz;
+    float z3 = z2;
+
+    float denom = params.camera_focal_length + z3;
+
+    if (denom < 120.0f) {
+        denom = 120.0f;
+    }
+
+    float perspective =
+        params.camera_focal_length /
+        denom;
+
+    return {
+        centrox + x3 * perspective,
+        centroy + y3 * perspective
+    };
+}
+
+// =========================================================
 // FACE GENERATION
 // =========================================================
 
-void construir_faces(
-    std::vector<FaceGPU>& faces
-) {
+void construir_faces(std::vector<FaceGPU>& faces) {
     faces.clear();
 
     if (capas.size() < 2) {
@@ -467,13 +793,15 @@ void construir_faces(
 
     float zscale = 1200.0f;
 
-    Vec3 light_pos = make_vec3(
-        light_screen_x,
-        light_screen_y,
-        light_depth * zscale
-    );
+    Vec3 light_pos =
+        make_vec3(
+            light_screen_x,
+            light_screen_y,
+            light_depth * zscale
+        );
 
-    int ncapas = int(capas.size());
+    int ncapas =
+        int(capas.size());
 
     for (int i = ncapas - 1; i > 0; i--) {
         Capa& capa_ext = capas[i];
@@ -492,11 +820,29 @@ void construir_faces(
                 (j + 1) %
                 params.num_lados;
 
-            Vec2 p1 = punto_capa(capa_ext, j);
-            Vec2 p2 = punto_capa(capa_ext, j2);
+            Vec2 p1 =
+                punto_capa(
+                    capa_ext,
+                    j
+                );
 
-            Vec2 p3 = punto_capa(capa_int, j2);
-            Vec2 p4 = punto_capa(capa_int, j);
+            Vec2 p2 =
+                punto_capa(
+                    capa_ext,
+                    j2
+                );
+
+            Vec2 p3 =
+                punto_capa(
+                    capa_int,
+                    j2
+                );
+
+            Vec2 p4 =
+                punto_capa(
+                    capa_int,
+                    j
+                );
 
             Vec2 center = {
                 (p1.x + p2.x + p3.x + p4.x) * 0.25f,
@@ -506,38 +852,50 @@ void construir_faces(
             float face_depth =
                 (depth_ext + depth_int) * 0.5f;
 
-            Vec3 face_pos = make_vec3(
-                center.x,
-                center.y,
-                face_depth * zscale
-            );
+            Vec3 face_pos =
+                make_vec3(
+                    center.x,
+                    center.y,
+                    face_depth * zscale
+                );
 
-            Vec3 v1 = make_vec3(
-                p2.x - p1.x,
-                p2.y - p1.y,
-                0.0f
-            );
+            Vec3 v1 =
+                make_vec3(
+                    p2.x - p1.x,
+                    p2.y - p1.y,
+                    0.0f
+                );
 
-            Vec3 v2 = make_vec3(
-                p4.x - p1.x,
-                p4.y - p1.y,
-                (depth_int - depth_ext) * zscale
-            );
+            Vec3 v2 =
+                make_vec3(
+                    p4.x - p1.x,
+                    p4.y - p1.y,
+                    (depth_int - depth_ext) * zscale
+                );
 
             Vec3 normal =
                 normalize3(
-                    cross3(v1, v2)
+                    cross3(
+                        v1,
+                        v2
+                    )
                 );
 
             Vec3 light_dir =
                 normalize3(
-                    sub3(light_pos, face_pos)
+                    sub3(
+                        light_pos,
+                        face_pos
+                    )
                 );
 
             float diffuse =
                 std::max(
                     0.0f,
-                    dot3(normal, light_dir)
+                    dot3(
+                        normal,
+                        light_dir
+                    )
                 );
 
             float dx =
@@ -581,7 +939,10 @@ void construir_faces(
                 );
 
             float ndotl =
-                dot3(normal, light_dir);
+                dot3(
+                    normal,
+                    light_dir
+                );
 
             Vec3 reflect_dir =
                 normalize3({
@@ -594,7 +955,10 @@ void construir_faces(
                 std::pow(
                     std::max(
                         0.0f,
-                        dot3(view_dir, reflect_dir)
+                        dot3(
+                            view_dir,
+                            reflect_dir
+                        )
                     ),
                     28.0f
                 );
@@ -623,17 +987,41 @@ void construir_faces(
 
             FaceGPU f;
 
-            f.x1 = p1.x;
-            f.y1 = p1.y;
+            Vec2 sp1 =
+                proyectar_camara(
+                    make_vec3(p1.x, p1.y, depth_ext * zscale),
+                    zscale
+                );
 
-            f.x2 = p2.x;
-            f.y2 = p2.y;
+            Vec2 sp2 =
+                proyectar_camara(
+                    make_vec3(p2.x, p2.y, depth_ext * zscale),
+                    zscale
+                );
 
-            f.x3 = p3.x;
-            f.y3 = p3.y;
+            Vec2 sp3 =
+                proyectar_camara(
+                    make_vec3(p3.x, p3.y, depth_int * zscale),
+                    zscale
+                );
 
-            f.x4 = p4.x;
-            f.y4 = p4.y;
+            Vec2 sp4 =
+                proyectar_camara(
+                    make_vec3(p4.x, p4.y, depth_int * zscale),
+                    zscale
+                );
+
+            f.x1 = sp1.x;
+            f.y1 = sp1.y;
+
+            f.x2 = sp2.x;
+            f.y2 = sp2.y;
+
+            f.x3 = sp3.x;
+            f.y3 = sp3.y;
+
+            f.x4 = sp4.x;
+            f.y4 = sp4.y;
 
             f.shade =
                 (unsigned char)shade;
@@ -678,23 +1066,32 @@ __device__ bool point_in_tri(
 ) {
     float e1 =
         edge_func(
-            ax, ay,
-            bx, by,
-            px, py
+            ax,
+            ay,
+            bx,
+            by,
+            px,
+            py
         );
 
     float e2 =
         edge_func(
-            bx, by,
-            cx, cy,
-            px, py
+            bx,
+            by,
+            cx,
+            cy,
+            px,
+            py
         );
 
     float e3 =
         edge_func(
-            cx, cy,
-            ax, ay,
-            px, py
+            cx,
+            cy,
+            ax,
+            ay,
+            px,
+            py
         );
 
     bool has_neg =
@@ -744,13 +1141,15 @@ __global__ void raster_faces_kernel(
     int width,
     int height
 ) {
-    int face_id = blockIdx.x;
+    int face_id =
+        blockIdx.x;
 
     if (face_id >= face_count) {
         return;
     }
 
-    FaceGPU f = faces[face_id];
+    FaceGPU f =
+        faces[face_id];
 
     float minx =
         fminf(
@@ -777,16 +1176,28 @@ __global__ void raster_faces_kernel(
         );
 
     int ix0 =
-        max(0, int(floorf(minx)));
+        max(
+            0,
+            int(floorf(minx))
+        );
 
     int iy0 =
-        max(0, int(floorf(miny)));
+        max(
+            0,
+            int(floorf(miny))
+        );
 
     int ix1 =
-        min(width - 1, int(ceilf(maxx)));
+        min(
+            width - 1,
+            int(ceilf(maxx))
+        );
 
     int iy1 =
-        min(height - 1, int(ceilf(maxy)));
+        min(
+            height - 1,
+            int(ceilf(maxy))
+        );
 
     int bw =
         ix1 - ix0 + 1;
@@ -798,38 +1209,52 @@ __global__ void raster_faces_kernel(
         return;
     }
 
-    int total = bw * bh;
+    int total =
+        bw * bh;
 
     int local =
         threadIdx.x;
 
-    for (
-        int k = local;
-        k < total;
-        k += blockDim.x
-    ) {
-        int lx = k % bw;
-        int ly = k / bw;
+    for (int k = local; k < total; k += blockDim.x) {
+        int lx =
+            k % bw;
 
-        int x = ix0 + lx;
-        int y = iy0 + ly;
+        int ly =
+            k / bw;
 
-        float px = float(x) + 0.5f;
-        float py = float(y) + 0.5f;
+        int x =
+            ix0 + lx;
+
+        int y =
+            iy0 + ly;
+
+        float px =
+            float(x) + 0.5f;
+
+        float py =
+            float(y) + 0.5f;
 
         bool inside =
             point_in_tri(
-                px, py,
-                f.x1, f.y1,
-                f.x2, f.y2,
-                f.x3, f.y3
+                px,
+                py,
+                f.x1,
+                f.y1,
+                f.x2,
+                f.y2,
+                f.x3,
+                f.y3
             ) ||
 
             point_in_tri(
-                px, py,
-                f.x1, f.y1,
-                f.x3, f.y3,
-                f.x4, f.y4
+                px,
+                py,
+                f.x1,
+                f.y1,
+                f.x3,
+                f.y3,
+                f.x4,
+                f.y4
             );
 
         if (!inside) {
@@ -970,8 +1395,8 @@ void dibujar_luz_cpu(cv::Mat& img) {
     cv::circle(
         img,
         cv::Point(
-            int(light_screen_x),
-            int(light_screen_y)
+            int(light_camera_x),
+            int(light_camera_y)
         ),
         radius,
         cv::Scalar(255, 255, 255),
@@ -1082,14 +1507,23 @@ int main(int argc, char** argv) {
 
     cargar_params(params_file);
 
-    centrox = params.width * 0.5f;
-    centroy = params.height * 0.5f;
+    centrox =
+        params.width * 0.5f;
 
-    cursorx = centrox;
-    cursory = centroy;
+    centroy =
+        params.height * 0.5f;
 
-    light_screen_x = centrox;
-    light_screen_y = centroy;
+    cursorx =
+        centrox;
+
+    cursory =
+        centroy;
+
+    light_screen_x =
+        centrox;
+
+    light_screen_y =
+        centroy;
 
     int max_faces =
         params.max_capas *
@@ -1194,11 +1628,7 @@ int main(int argc, char** argv) {
     auto start =
         std::chrono::high_resolution_clock::now();
 
-    for (
-        int contador = 0;
-        contador < total_frames;
-        contador++
-    ) {
+    for (int contador = 0; contador < total_frames; contador++) {
         float t =
             float(contador) /
             float(params.fps);
@@ -1206,6 +1636,23 @@ int main(int argc, char** argv) {
         simular_paso();
 
         actualizar_luz(t);
+
+        actualizar_camara(t);
+
+        {
+            Vec2 lp =
+                proyectar_camara(
+                    make_vec3(
+                        light_screen_x,
+                        light_screen_y,
+                        light_depth * 1200.0f
+                    ),
+                    1200.0f
+                );
+
+            light_camera_x = lp.x;
+            light_camera_y = lp.y;
+        }
 
         construir_faces(faces);
 
@@ -1289,16 +1736,10 @@ int main(int argc, char** argv) {
                 frame
             );
 
-            cv::imshow(
-                "Preview",
-                frame
-            );
-
             std::cout
                 << "Preview guardado en: preview_tunel.png"
                 << std::endl;
 
-            cv::waitKey(0);
             break;
         }
 

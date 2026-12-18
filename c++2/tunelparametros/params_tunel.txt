@@ -2,15 +2,15 @@ width=1920
 height=1080
 fps=60
 duracion=3600
-num_lados=64
-max_capas=260
-velocidad_expansion=1.045
+num_lados=264
+max_capas=1860
+velocidad_expansion=0.445
 radio_inicial=8.0
-noise_strength=0.22
-noise_scale=1.7
+noise_strength=0.8
+noise_scale=0.1
 noise_octaves=4
-light_radius=460.0
-light_falloff_power=2.6
+light_radius=1460.0
+light_falloff_power=1.5
 light_intensity=360.0
 specular_intensity=280.0
 light_angle_speed=0.014
@@ -27,3 +27,27 @@ margin_x=420.0
 margin_y=260.0
 return_force=1.8
 preview_frame=100
+
+# Camera rotation over time, in radians.
+camera_rot_x_amp=0.020
+camera_rot_y_amp=0.026
+camera_rot_z_amp=0.018
+camera_rot_x_freq=0.37
+camera_rot_y_freq=0.29
+camera_rot_z_freq=0.19
+camera_rot_x_phase=0.0
+camera_rot_y_phase=1.7
+camera_rot_z_phase=3.1
+
+# Camera movement over time.
+# X/Y are pixels. Z is virtual depth units.
+camera_move_x_amp=38.0
+camera_move_y_amp=24.0
+camera_move_z_amp=90.0
+camera_move_x_freq=0.23
+camera_move_y_freq=0.31
+camera_move_z_freq=0.17
+camera_move_x_phase=0.4
+camera_move_y_phase=2.2
+camera_move_z_phase=1.1
+camera_focal_length=2200.0
