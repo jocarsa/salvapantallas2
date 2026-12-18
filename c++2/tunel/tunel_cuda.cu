@@ -20,7 +20,7 @@
 #define HEIGHT 1080
 
 #define FPS 60
-#define DURACION 36000
+#define DURACION 3600
 #define TOTAL_FRAMES (FPS * DURACION)
 
 #define NUM_LADOS 64
