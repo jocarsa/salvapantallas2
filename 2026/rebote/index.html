@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ellipse Bounce — Interactive Launch</title><style>
+*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#070a11;color:#c8d7e9;font:14px system-ui,sans-serif}body{display:grid;place-items:center}canvas{display:block;width:min(100vw,177.77778vh);height:auto;aspect-ratio:16/9;background:#070a11;touch-action:none;cursor:crosshair}.help{position:fixed;top:18px;left:20px;pointer-events:none;background:#101927d9;border:1px solid #304058;border-radius:10px;padding:12px 16px;line-height:1.6}.help strong{color:#ffb65b}.help small{color:#94a6bc}
+</style></head><body><canvas id="scene" width="1920" height="1080"></canvas><div class="help"><strong id="status">Drag from the ball to launch</strong><div id="speed">Speed: 0</div><small>R — reset · Space — pause/resume · Drag anywhere after reset</small></div><script>
+'use strict';
+const canvas=document.querySelector('#scene'),ctx=canvas.getContext('2d');
+const trail=document.createElement('canvas');trail.width=canvas.width;trail.height=canvas.height;
+const ink=trail.getContext('2d');
+const W=1920,H=1080,cx=W/2,cy=H/2;
+const PADDING=65,BALL_RADIUS=10,SHAPE=.65;
+const MAX_SPEED=25,DRAG_SCALE=.065;
+const status=document.querySelector('#status'),speedText=document.querySelector('#speed');
+let ball,last=0,accumulator=0,mode='ready',drag=null;
+function geometry(){const maxA=W/2-PADDING-BALL_RADIUS,maxB=H/2-PADDING-BALL_RADIUS;const circle=Math.min(maxA,maxB);return {a:circle+(maxA-circle)*SHAPE,b:circle+(maxB-circle)*SHAPE};}
+function reset(){ball={x:cx,y:cy,vx:0,vy:0};ink.clearRect(0,0,W,H);last=0;accumulator=0;mode='ready';drag=null;status.textContent='Drag from the ball to launch';speedText.textContent='Speed: 0';}
+function pointerPosition(e){const rect=canvas.getBoundingClientRect();return {x:(e.clientX-rect.left)*W/rect.width,y:(e.clientY-rect.top)*H/rect.height};}
+function inside(p){const {a,b}=geometry();return ((p.x-cx)/a)**2+((p.y-cy)/b)**2<=1;}
+canvas.addEventListener('pointerdown',e=>{if(mode==='running')return;const p=pointerPosition(e);if(mode==='ready'&&inside(p)){ball.x=p.x;ball.y=p.y;}if(mode==='paused'){mode='ready';ink.clearRect(0,0,W,H);}if(!inside({x:ball.x,y:ball.y}))return;drag={id:e.pointerId,x:ball.x,y:ball.y,px:p.x,py:p.y};mode='aiming';canvas.setPointerCapture(e.pointerId);status.textContent='Release to launch';});
+canvas.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;const p=pointerPosition(e);drag.px=p.x;drag.py=p.y;const v=velocity();speedText.textContent='Speed: '+Math.hypot(v.vx,v.vy).toFixed(2);});
+function velocity(){if(!drag)return {vx:0,vy:0};let vx=(drag.px-drag.x)*DRAG_SCALE,vy=(drag.py-drag.y)*DRAG_SCALE;const s=Math.hypot(vx,vy);if(s>MAX_SPEED){vx*=MAX_SPEED/s;vy*=MAX_SPEED/s;}return {vx,vy};}
+function release(e){if(!drag||drag.id!==e.pointerId)return;const v=velocity();drag=null;if(Math.hypot(v.vx,v.vy)<.15){mode='ready';status.textContent='Drag farther to launch';return;}ball.vx=v.vx;ball.vy=v.vy;mode='running';last=0;accumulator=0;status.textContent='Ball in motion';speedText.textContent='Speed: '+Math.hypot(v.vx,v.vy).toFixed(2);}
+canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',()=>{drag=null;mode='ready';});
+window.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='r'){reset();return;}if(e.code==='Space'){e.preventDefault();if(mode==='running'){mode='paused';status.textContent='Paused';}else if(mode==='paused'){mode='running';last=0;status.textContent='Ball in motion';}}});
+// Analytic time-of-impact against the ellipse, followed by specular reflection.
+// Ball radius is handled by shrinking the ellipse (small-ball approximation).
+function advance(dt){const {a,b}=geometry();let remaining=dt,loops=0;while(remaining>1e-7&&loops++<12){const x=ball.x-cx,y=ball.y-cy,vx=ball.vx,vy=ball.vy;
+const A=vx*vx/(a*a)+vy*vy/(b*b),B=2*(x*vx/(a*a)+y*vy/(b*b)),C=x*x/(a*a)+y*y/(b*b)-1;
+const D=B*B-4*A*C;let hit=Infinity;if(D>=0){const root=Math.sqrt(D),t1=(-B-root)/(2*A),t2=(-B+root)/(2*A);if(t1>1e-8)hit=t1;else if(t2>1e-8)hit=t2;}
+const step=Math.min(remaining,hit);const oldX=ball.x,oldY=ball.y;ball.x+=vx*step;ball.y+=vy*step;
+ink.beginPath();ink.moveTo(oldX,oldY);ink.lineTo(ball.x,ball.y);ink.strokeStyle='#64d9fa';ink.lineWidth=2;ink.stroke();remaining-=step;
+if(hit>step+1e-8||!Number.isFinite(hit))break;
+let nx=(ball.x-cx)/(a*a),ny=(ball.y-cy)/(b*b);const norm=Math.hypot(nx,ny);nx/=norm;ny/=norm;
+const dot=ball.vx*nx+ball.vy*ny;ball.vx-=2*dot*nx;ball.vy-=2*dot*ny;
+ball.x-=nx*1e-5;ball.y-=ny*1e-5;
+}}
+function draw(){ctx.clearRect(0,0,W,H);ctx.drawImage(trail,0,0);const {a,b}=geometry();const r=BALL_RADIUS;
+ctx.beginPath();ctx.ellipse(cx,cy,a+r,b+r,0,0,Math.PI*2);ctx.strokeStyle='#526078';ctx.lineWidth=3;ctx.stroke();
+if(drag){const v=velocity(),endX=ball.x+v.vx/DRAG_SCALE,endY=ball.y+v.vy/DRAG_SCALE;const angle=Math.atan2(v.vy,v.vx);ctx.save();ctx.strokeStyle='#ffb65b';ctx.fillStyle='#ffb65b';ctx.lineWidth=4;ctx.setLineDash([12,9]);ctx.beginPath();ctx.moveTo(ball.x,ball.y);ctx.lineTo(endX,endY);ctx.stroke();ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(endX,endY);ctx.lineTo(endX-22*Math.cos(angle-.45),endY-22*Math.sin(angle-.45));ctx.lineTo(endX-22*Math.cos(angle+.45),endY-22*Math.sin(angle+.45));ctx.closePath();ctx.fill();ctx.restore();}
+ctx.beginPath();ctx.arc(ball.x,ball.y,r,0,Math.PI*2);ctx.fillStyle='#ffb65b';ctx.shadowColor='#ffb65b';ctx.shadowBlur=22;ctx.fill();ctx.shadowBlur=0;
+}
+function frame(now){if(!last)last=now;const elapsed=Math.min((now-last)/1000,.05);last=now;if(mode==='running'){accumulator+=elapsed*60;let steps=0;while(accumulator>=1&&steps++<5){advance(1);accumulator-=1;}}draw();requestAnimationFrame(frame);}
+reset();requestAnimationFrame(frame);
+</script></body></html>
