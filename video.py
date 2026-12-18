@@ -4,7 +4,6 @@ import re
 import math
 import shutil
 import subprocess
-import tempfile
 
 from pathlib import Path
 from urllib.parse import urlparse, unquote
@@ -18,6 +17,8 @@ from playwright.sync_api import sync_playwright
 FPS = 30
 HEADLESS = True
 QUALITY = 18
+JPEG_QUALITY = 95
+PRESET = "veryfast"
 
 
 # ==========================================
@@ -25,32 +26,13 @@ QUALITY = 18
 # ==========================================
 
 parser = argparse.ArgumentParser(
-    description="Record a website or local HTML file as MP4"
+    description="Record HTML or websites directly to MP4"
 )
 
-parser.add_argument(
-    "source",
-    type=str,
-    help="Website URL or local HTML file"
-)
-
-parser.add_argument(
-    "width",
-    type=int,
-    help="Video width in pixels"
-)
-
-parser.add_argument(
-    "height",
-    type=int,
-    help="Video height in pixels"
-)
-
-parser.add_argument(
-    "duration",
-    type=float,
-    help="Recording duration in seconds"
-)
+parser.add_argument("source", type=str)
+parser.add_argument("width", type=int)
+parser.add_argument("height", type=int)
+parser.add_argument("duration", type=float)
 
 args = parser.parse_args()
 
@@ -68,14 +50,14 @@ if width <= 0 or height <= 0:
     parser.error("Width and height must be positive")
 
 if not math.isfinite(duration) or duration <= 0:
-    parser.error("Duration must be a positive number")
+    parser.error("Duration must be positive")
 
 if shutil.which("ffmpeg") is None:
     parser.error("FFmpeg is not installed")
 
 
 # ==========================================
-# DETECT SOURCE TYPE
+# DETECT SOURCE
 # ==========================================
 
 local_file = Path(source).expanduser().resolve()
@@ -85,21 +67,18 @@ if local_file.is_file():
     url = local_file.as_uri()
     source_name = local_file.stem
 
-    print("Source type: Local HTML file")
-
 elif source.startswith("file://"):
 
     url = source
-    parsed_url = urlparse(url)
 
-    local_file = Path(unquote(parsed_url.path))
+    local_file = Path(
+        unquote(urlparse(url).path)
+    )
 
     if not local_file.is_file():
-        parser.error("Local HTML file does not exist")
+        parser.error("Local file does not exist")
 
     source_name = local_file.stem
-
-    print("Source type: Local file URI")
 
 else:
 
@@ -118,11 +97,9 @@ else:
         parsed_url.hostname or "website"
     ) + parsed_url.path
 
-    print("Source type: Remote website")
-
 
 # ==========================================
-# GENERATE OUTPUT FILENAME
+# OUTPUT FILENAME
 # ==========================================
 
 source_name = re.sub(
@@ -131,12 +108,7 @@ source_name = re.sub(
     source_name
 )
 
-source_name = re.sub(
-    r"_+",
-    "_",
-    source_name
-)
-
+source_name = re.sub(r"_+", "_", source_name)
 source_name = source_name.strip("_")[:150]
 
 if not source_name:
@@ -150,192 +122,260 @@ output_file = Path(
 
 
 # ==========================================
-# DISPLAY RECORDING INFORMATION
+# RECORDING PARAMETERS
 # ==========================================
+
+total_frames = max(1, round(duration * FPS))
+frame_interval = 1.0 / FPS
 
 print("")
-print("=" * 50)
-print("WEB VIDEO RECORDER")
-print("=" * 50)
-print(f"Source:     {url}")
-print(f"Width:      {width} px")
-print(f"Height:     {height} px")
-print(f"Duration:   {duration} seconds")
-print(f"Output FPS: {FPS}")
-print(f"Output:     {output_file}")
-print("=" * 50)
+print("=" * 60)
+print("PROGRESSIVE WEB VIDEO RECORDER")
+print("=" * 60)
+print(f"Source:       {url}")
+print(f"Resolution:   {width}x{height}")
+print(f"Duration:     {duration} seconds")
+print(f"FPS:          {FPS}")
+print(f"Total frames: {total_frames}")
+print(f"Output:       {output_file}")
+print("=" * 60)
 print("")
 
 
 # ==========================================
-# RECORD WEBSITE
+# FFMPEG COMMAND
 # ==========================================
 
-with tempfile.TemporaryDirectory() as temp_dir:
+ffmpeg_command = [
 
-    with sync_playwright() as playwright:
+    "ffmpeg",
 
-        browser = playwright.chromium.launch(
-            headless=HEADLESS,
-            args=[
-                "--autoplay-policy=no-user-gesture-required",
-                "--disable-background-timer-throttling",
-                "--disable-backgrounding-occluded-windows",
-                "--disable-renderer-backgrounding"
-            ]
-        )
+    "-y",
 
-        context = browser.new_context(
+    "-hide_banner",
 
-            viewport={
-                "width": width,
-                "height": height
-            },
+    "-loglevel", "error",
 
-            record_video_dir=temp_dir,
+    # Read images from standard input
 
-            record_video_size={
-                "width": width,
-                "height": height
-            },
+    "-f", "image2pipe",
 
-            device_scale_factor=1
-        )
+    "-framerate", str(FPS),
 
-        page = context.new_page()
+    "-vcodec", "mjpeg",
 
-        video = page.video
+    "-i", "pipe:0",
 
-        interrupted = False
+    # Video encoding
 
-        try:
+    "-c:v", "libx264",
 
-            print("Opening source...")
+    "-preset", PRESET,
 
-            page.goto(
-                url,
-                wait_until="domcontentloaded",
-                timeout=60000
-            )
+    "-crf", str(QUALITY),
 
-            print("Recording...")
+    "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
 
-            start_time = time.monotonic()
+    "-pix_fmt", "yuv420p",
 
-            while True:
+    # Progressive fragmented MP4
 
-                elapsed = time.monotonic() - start_time
+    "-g", str(FPS),
 
-                remaining = duration - elapsed
+    "-movflags",
+    "+frag_keyframe+empty_moov+default_base_moof",
 
-                if remaining <= 0:
-                    break
+    "-flush_packets", "1",
 
-                percentage = min(
-                    100,
-                    elapsed / duration * 100
-                )
-
-                bar_width = 30
-
-                completed = int(
-                    percentage / 100 * bar_width
-                )
-
-                progress_bar = (
-                    "#" * completed
-                    + "-" * (bar_width - completed)
-                )
-
-                print(
-                    f"\r[{progress_bar}] "
-                    f"{percentage:6.2f}% | "
-                    f"{elapsed:.1f}/{duration:.1f}s",
-                    end="",
-                    flush=True
-                )
-
-                page.wait_for_timeout(
-                    min(100, remaining * 1000)
-                )
-
-            print(
-                f"\r[{'#' * 30}] "
-                f"100.00% | "
-                f"{duration:.1f}/{duration:.1f}s"
-            )
-
-        except KeyboardInterrupt:
-
-            interrupted = True
-
-            print("\nRecording stopped by user.")
-
-        finally:
-
-            print("Finalizing recording...")
-
-            context.close()
-
-            video_path = video.path()
-
-            browser.close()
+    str(output_file)
+]
 
 
-    # ==========================================
-    # CONVERT WEBM TO MP4
-    # ==========================================
+# ==========================================
+# START PLAYWRIGHT
+# ==========================================
 
-    print("")
-    print("Converting WebM to MP4...")
+captured_frames = 0
 
-    command = [
+with sync_playwright() as playwright:
 
-        "ffmpeg",
+    browser = playwright.chromium.launch(
 
-        "-y",
+        headless=HEADLESS,
 
-        "-hide_banner",
+        args=[
+            "--autoplay-policy=no-user-gesture-required",
+            "--disable-background-timer-throttling",
+            "--disable-backgrounding-occluded-windows",
+            "--disable-renderer-backgrounding"
+        ]
+    )
 
-        "-loglevel", "warning",
+    context = browser.new_context(
 
-        "-stats",
+        viewport={
+            "width": width,
+            "height": height
+        },
 
-        "-i", str(video_path),
+        device_scale_factor=1
+    )
 
-        "-c:v", "libx264",
+    page = context.new_page()
 
-        "-preset", "medium",
+    print("Opening source...")
 
-        "-crf", str(QUALITY),
-
-        "-r", str(FPS),
-
-        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-
-        "-pix_fmt", "yuv420p",
-
-        "-movflags", "+faststart",
-
-        str(output_file)
-    ]
-
-    subprocess.run(
-        command,
-        check=True
+    page.goto(
+        url,
+        wait_until="domcontentloaded",
+        timeout=60000
     )
 
 
+    # ======================================
+    # START FFMPEG PROCESS
+    # ======================================
+
+    print("Starting FFmpeg encoder...")
+
+    ffmpeg = subprocess.Popen(
+
+        ffmpeg_command,
+
+        stdin=subprocess.PIPE
+    )
+
+    print("Recording...")
+    print("Press Ctrl+C to stop.")
+    print("")
+
+    start_time = time.monotonic()
+
+
+    # ======================================
+    # CAPTURE AND ENCODE PROGRESSIVELY
+    # ======================================
+
+    try:
+
+        for frame_number in range(total_frames):
+
+            target_time = (
+                start_time
+                + frame_number * frame_interval
+            )
+
+            remaining = target_time - time.monotonic()
+
+            if remaining > 0:
+                time.sleep(remaining)
+
+
+            # Capture screenshot directly into memory
+
+            frame = page.screenshot(
+                type="jpeg",
+                quality=JPEG_QUALITY,
+                timeout=30000
+            )
+
+
+            # Send screenshot directly to FFmpeg
+
+            ffmpeg.stdin.write(frame)
+
+            captured_frames += 1
+
+
+            # Calculate recording statistics
+
+            elapsed = time.monotonic() - start_time
+
+            percentage = (
+                captured_frames / total_frames * 100
+            )
+
+            effective_fps = (
+                captured_frames / max(elapsed, 0.001)
+            )
+
+            video_duration = captured_frames / FPS
+
+            bar_width = 30
+
+            completed = int(
+                percentage / 100 * bar_width
+            )
+
+            progress_bar = (
+                "#" * completed
+                + "-" * (bar_width - completed)
+            )
+
+            file_size = 0
+
+            if output_file.exists():
+
+                file_size = (
+                    output_file.stat().st_size
+                    / (1024 * 1024)
+                )
+
+            print(
+                f"\r[{progress_bar}] "
+                f"{percentage:6.2f}% | "
+                f"{video_duration:.1f}/{duration:.1f}s | "
+                f"{effective_fps:.1f} FPS | "
+                f"{file_size:.2f} MB",
+                end="",
+                flush=True
+            )
+
+
+    except KeyboardInterrupt:
+
+        print("\nRecording stopped by user.")
+
+    except BrokenPipeError:
+
+        print("\nFFmpeg stopped unexpectedly.")
+        raise
+
+    finally:
+
+        print("\nFinalizing MP4...")
+
+        try:
+            ffmpeg.stdin.close()
+        except BrokenPipeError:
+            pass
+
+        return_code = ffmpeg.wait()
+
+        context.close()
+        browser.close()
+
+        if return_code != 0:
+            raise RuntimeError(
+                f"FFmpeg exited with code {return_code}"
+            )
+
+
 # ==========================================
-# FINAL INFORMATION
+# FINAL STATISTICS
 # ==========================================
+
+if captured_frames == 0:
+    raise RuntimeError("No frames were captured")
 
 file_size = output_file.stat().st_size / (1024 * 1024)
 
 print("")
-print("=" * 50)
+print("=" * 60)
 print("RECORDING COMPLETED")
-print("=" * 50)
-print(f"File: {output_file}")
-print(f"Size: {file_size:.2f} MB")
-print("=" * 50)
+print("=" * 60)
+print(f"File:     {output_file}")
+print(f"Frames:   {captured_frames}")
+print(f"Duration: {captured_frames / FPS:.2f} seconds")
+print(f"Size:     {file_size:.2f} MB")
+print("=" * 60)
