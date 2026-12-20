@@ -1,0 +1,90 @@
+<html>
+    <head>
+            <style>
+                @font-face {
+                    font-family: 'matrix';
+                    src: url('matrix.ttf');
+                }
+                canvas{background:black;position:absolute;top:0px;left:0px;}
+                body,html{margin:0px;padding:0px;overflow:hidden;background:black;}
+                /*#pequeno{display:none;}*/
+                #grande2{filter:blur(4px) contrast(1.0) brightness(1.9);mix-blend-mode: lighten;}
+        </style>
+    </head>
+    <body>
+        <canvas id="pequeno" width=400 height=200></canvas>
+        <canvas id="grande" width=1920 height=1080></canvas>
+        <canvas id="grande2" width=1920 height=1080></canvas>
+        <script>
+            
+            var factor = 40;
+            var contexto = document.getElementById("pequeno").getContext("2d")
+            var contexto2 = document.getElementById("grande").getContext("2d")
+            var contexto3 = document.getElementById("grande2").getContext("2d")
+            var anchura = window.innerWidth;
+            var altura = window.innerHeight;
+            document.getElementById("pequeno").width = Math.round(anchura/factor)
+            document.getElementById("pequeno").height = Math.round(altura/factor)
+            contexto2.font = factor+"px matrix";
+            contexto2.textAlign = "center";
+            var temporizador = setTimeout("bucle()",1000)
+            var numeroletras = 250;
+            var posicionesx = new Array();
+            var posicionesy = new Array();
+            var velocidad = new Array();
+            for(var i = 0;i<numeroletras;i++){
+                posicionesx[i] = Math.round(Math.random()*Math.round(anchura/factor))
+                posicionesy[i] = Math.round(Math.random()*Math.round(altura/factor))-200
+                velocidad[i] = Math.random();
+            }
+            var texto = "abcdefghijklmnopqrstuvwxyz0123456789"
+            var letra = new Array();
+            for(var x = 0;x<Math.round(anchura/factor);x++){
+                letra[x] = new Array();
+                for(var y = 0;y<Math.round(altura/factor);y++){
+                    letra[x][y] = texto.charAt(Math.floor(Math.random()*texto.length))
+                }
+            }
+            contexto.fillStyle = "rgb(255,255,255)";
+            var strip = new Image();
+            strip.src = "matrixstrip2.png"
+            function bucle(){
+                
+                contexto.clearRect(0,0,Math.round(anchura/factor),Math.round(altura/factor));
+                contexto.fillStyle = "black"
+                contexto.fillRect(0,0,Math.round(anchura/factor),Math.round(altura/factor))
+                contexto2.fillStyle = "black"
+                contexto2.fillRect(0,0,anchura,altura)
+                for(var i = 0;i<numeroletras;i++){
+                    contexto.drawImage(strip,posicionesx[i],posicionesy[i])
+                    posicionesy[i]+= (velocidad[i]*2);
+                    if(posicionesy[i] > Math.round(altura/factor)*4){
+                        posicionesx[i] = Math.round(Math.random()*Math.round(anchura/factor))
+                        posicionesy[i] = -50
+                    }
+                }  
+                
+                
+                datos = contexto.getImageData(0,0,Math.round(anchura/factor),Math.round(altura/factor))
+                for(var i = 0;i<datos.data.length;i+=4){
+                    contexto2.fillStyle = "rgb("+datos.data[i]+","+datos.data[i+1]+","+datos.data[i+2]+")"
+                  
+                    contexto2.fillText(letra[(((i/4)%Math.round(anchura/factor)))*1][Math.floor((i/4)/Math.round(anchura/factor))*1], (((i/4)%Math.round(anchura/factor)))*factor,Math.floor((i/4)/Math.round(anchura/factor))*factor+20);
+                    if(Math.random() < 0.02){
+                        letra[(((i/4)%Math.round(anchura/factor)))*1][Math.floor((i/4)/Math.round(anchura/factor))*1] = texto.charAt(Math.floor(Math.random()*texto.length))
+                    }
+                }
+                datos = contexto2.getImageData(0,0,1920,1080)
+                for(var i = 0;i<datos.data.length;i+=4){
+                    if((((i/4)%Math.round(anchura/factor)))*1 % 2 == 0){
+                    datos.data[i] -= 50;datos.data[i+1] -= 50;datos.data[i+2] -= 50;
+                       }
+                }
+                contexto2.putImageData(datos,0,0)
+                contexto3.putImageData(datos,0,0)
+                clearTimeout(temporizador)
+                temporizador = setTimeout("bucle()",10)
+            }
+        </script>
+    </body>
+</html>
