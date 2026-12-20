@@ -3,49 +3,74 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="renderfarm-token" content="{{ token }}">
+  <meta name="renderfarm-control" content="{{ 'yes' if can_control else 'no' }}">
   <title>Renderfarm · Monitor</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <script defer src="{{ url_for('static', filename='app.js') }}"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><div class="mark" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>jocarsa <span class="brand-sep">/</span> renderfarm</strong><small>Web video rendering</small></div></div>
-    <div class="top-right"><span id="connection" class="connection"><i></i> Connecting</span><span id="updated" class="muted"></span></div>
+    <div class="brand"><div class="mark" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>jocarsa <span class="brand-sep">/</span> renderfarm</strong><small>Render queue · live monitor</small></div></div>
+    <div class="heading-controls" aria-label="Scheduler controls">
+      <div id="worker" class="worker-chip"><span class="status-dot"></span><span>Checking scheduler</span></div>
+      <div class="control-group"><span class="control-label">Processing mode</span><button id="parallel" class="action" aria-pressed="true" disabled>Parallel: on</button></div>
+      <button id="scheduling" class="action primary" disabled>Pause scheduling</button>
+    </div>
+    <div class="top-right">{% if not can_control %}<span class="tag paused" title="Use a local connection or SSH tunnel to control jobs">Read-only monitor</span>{% endif %}<span id="connection" class="connection"><i></i> Connecting</span><span id="updated" class="muted"></span></div>
   </header>
   <main>
-    <div class="heading"><div><h1>Render queue</h1><p>Monitor your HTML and website video jobs.</p></div><div id="worker" class="worker-chip"><span class="status-dot"></span><span>Checking worker</span></div></div>
+    <div id="action-message" class="notice" role="status" hidden></div>
+    <div class="overview">
     <section class="metrics" aria-label="Queue totals">
       <button class="metric" data-filter="pending"><span>Pending</span><strong id="count-pending">—</strong><small id="queued-time">Queued duration</small></button>
-      <button class="metric live" data-filter="rendering"><span>Rendering</span><strong id="count-rendering">—</strong><small>Active jobs</small></button>
+      <button class="metric live" data-filter="rendering"><span>Rendering</span><strong id="count-rendering">—</strong><small id="throughput">Active jobs</small></button>
       <button class="metric" data-filter="completed"><span>Completed</span><strong id="count-completed">—</strong><small>Videos ready</small></button>
       <button class="metric" data-filter="failed"><span>Failed</span><strong id="count-failed">—</strong><small>Needs attention</small></button>
+      <div class="metric eta"><span>Queue ETA</span><strong id="queue-eta">—</strong><small id="eta-basis">Waiting for samples</small></div>
     </section>
-    <section class="active-panel panel" aria-label="Active render">
-      <div class="active-head"><div><p class="eyebrow">CURRENT RENDER</p><h2 id="active-name">Waiting for a job</h2><p id="active-meta" class="muted">The worker will pick up the next job automatically.</p></div><span class="tag pending" id="active-stage">Idle</span></div>
-      <div class="progress-line"><div class="progress"><div id="active-bar"></div></div><strong id="active-pct">0%</strong></div>
-      <div class="render-stats"><div><span>Frames</span><strong id="active-frames">—</strong></div><div><span>Capture rate</span><strong id="active-fps">—</strong></div><div><span>Render speed</span><strong id="active-speed">—</strong></div><div><span>ETA</span><strong id="active-eta">—</strong></div><div><span>Output size</span><strong id="active-bytes">—</strong></div></div>
+    <section class="panel hardware-panel" aria-label="Hardware utilization">
+      <div class="section-head"><div><h2>Hardware utilization</h2><p id="scheduler-reason" class="muted">Waiting for scheduler telemetry</p></div><span id="scheduler-limit" class="muted">—</span></div>
+      <div class="hardware-grid">
+        <article class="hardware-item" style="--graph-color:#65d5b3"><div class="hardware-header"><span>CPU</span><strong id="hw-cpu">—</strong></div><canvas id="graph-cpu" aria-label="CPU utilization history, 0 to 100 percent"></canvas><div class="hardware-footer"><span id="cpu-detail">Target —</span><span>0–100%</span></div></article>
+        <article class="hardware-item" style="--graph-color:#80b8ff"><div class="hardware-header"><span>RAM</span><strong id="hw-ram">—</strong></div><canvas id="graph-ram" aria-label="RAM utilization history, 0 to 100 percent"></canvas><div class="hardware-footer"><span id="ram-detail">Available —</span><span>0–100%</span></div></article>
+        <article class="hardware-item" style="--graph-color:#bb9df3"><div class="hardware-header"><span>GPU</span><strong id="hw-gpu">—</strong></div><canvas id="graph-gpu" aria-label="GPU utilization history, 0 to 100 percent"></canvas><div class="hardware-footer"><span id="gpu-detail">Waiting for GPU</span><span>0–100%</span></div></article>
+        <article class="hardware-item" style="--graph-color:#e5bc77"><div class="hardware-header"><span>NVENC</span><strong id="hw-nvenc">—</strong></div><canvas id="graph-nvenc" aria-label="NVENC utilization history, 0 to 100 percent"></canvas><div class="hardware-footer"><span id="nvenc-detail">Encoder utilization</span><span>0–100%</span></div></article>
+      </div>
     </section>
+    </div>
     <div class="workspace">
       <section class="panel queue-panel">
         <div class="section-head"><h2>Jobs <span id="job-total" class="muted"></span></h2><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search jobs" aria-label="Search jobs"></label></div>
-        <nav class="filters" aria-label="Job status"><button class="selected" data-filter="all">All</button><button data-filter="pending">Pending</button><button data-filter="rendering">Rendering</button><button data-filter="completed">Completed</button><button data-filter="failed">Failed</button><button data-filter="cancelled">Cancelled</button></nav>
-        <div class="table-scroll"><table><thead><tr><th>Job / source</th><th>Resolution</th><th>Duration</th><th>Status</th><th>Progress</th></tr></thead><tbody id="jobs"></tbody></table><div id="empty" class="empty">Loading render queue…</div></div>
+        <nav class="filters" aria-label="Job status"><button class="selected" data-filter="all">All</button><button data-filter="pending">Pending</button><button data-filter="rendering">Rendering</button><button data-filter="paused">Paused / held</button><button data-filter="completed">Completed</button><button data-filter="failed">Failed</button><button data-filter="cancelled">Cancelled</button></nav>
+        <div class="table-scroll"><table><thead><tr><th class="source-col">Job / source</th><th class="status-col">Status</th><th class="progress-col">Progress</th><th class="actions-col">Action</th></tr></thead><tbody id="jobs"></tbody></table><div id="empty" class="empty">Loading render queue…</div></div>
         <div id="limit-note" class="table-note" hidden>Showing up to 1,000 jobs, with active and pending jobs first.</div>
       </section>
+    <section class="panel active-panel" aria-label="Active renders">
+      <div class="section-head"><div><h2>Active renders <span id="active-count" class="muted"></span></h2><p class="muted">Click a frame to enlarge</p></div><span class="tag rendering" id="active-stage">Idle</span></div>
+      <div class="active-scroll"><div id="active-jobs" class="active-grid"></div>
+      <div id="active-empty" class="empty">Waiting for the scheduler…</div></div>
+    </section>
       <aside class="panel details-panel" aria-label="Job details">
         <div class="section-head"><h2>Job details</h2><span id="detail-id" class="muted"></span></div>
         <div id="details-empty" class="empty">Select a job to inspect its progress, logs, or finished video.</div>
         <div id="details" hidden>
-          <h3 id="detail-name"></h3><span id="detail-status" class="tag"></span>
-          <dl id="detail-data"></dl>
+          <div class="detail-title"><div><h3 id="detail-name"></h3><span id="detail-status" class="tag"></span></div><div class="detail-actions"><button id="pause-job" class="action" hidden>Pause job</button><button id="delete-job" class="action danger" title="Remove job from queue; keep files">Delete job</button></div></div>
+          <div class="detail-scroll"><dl id="detail-data"></dl>
           <div id="detail-error" class="error" hidden></div>
+          <section id="frame-preview" hidden><h3>Latest frame</h3><button id="detail-expand" class="detail-frame-button" aria-label="Enlarge latest frame"><img id="detail-frame" class="detail-image" alt="Latest captured render frame"><span class="frame-expand">Enlarge</span></button></section>
           <section id="preview" hidden><h3>Video preview</h3><video id="video" controls preload="metadata" playsinline></video><a id="download" class="download">Download MP4 <span aria-hidden="true">↓</span></a></section>
-          <section class="log-section"><h3>Recent log</h3><pre id="log">No log available.</pre></section>
+          <section id="recovery" hidden><h3>Recovered video</h3><p class="muted" id="recovery-duration"></p><a id="recovery-download" class="download">Download recovered MP4 <span aria-hidden="true">↓</span></a></section>
+          <section class="log-section"><h3>Recent log</h3><pre id="log">No log available.</pre></section></div>
         </div>
       </aside>
     </div>
-    <section class="cli"><div><h2>Submit a job from your terminal</h2><p>Jobs are processed automatically, in order.</p></div><code id="command">python render_queue.py add animation.html 1920 1080 60</code><button id="copy" class="copy">Copy</button></section>
   </main>
-  <footer><span>Renderfarm</span><span>Live monitor · auto-refresh every 2 seconds</span></footer>
+  <dialog id="frame-dialog" aria-labelledby="modal-title">
+    <div class="modal-head"><div class="modal-heading"><h2 id="modal-title">Render framebuffer</h2><p id="modal-meta" class="muted"></p></div><div class="modal-actions"><span id="modal-status" class="tag"></span><button id="modal-pause" class="action" hidden>Pause job</button><button id="modal-close" class="action" aria-label="Close framebuffer">Close</button></div></div>
+    <div class="modal-frame"><span id="modal-placeholder" class="frame-placeholder">Waiting for first frame…</span><img id="modal-image" hidden alt="Full-resolution captured frame"></div>
+    <div class="modal-footer"><span id="modal-progress"></span><span id="modal-safe" class="safe"></span></div>
+  </dialog>
+  <footer><span>Renderfarm v4.1</span><div class="cli"><span>Submit from terminal:</span><code id="command">./renderfarm.sh add animation.html 1920 1080 60</code><button id="copy" class="copy">Copy</button></div><span>Auto-refresh · 2s</span></footer>
 </body>
 </html>

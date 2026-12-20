@@ -67,7 +67,7 @@ p.update(stage='completed',progress=100,frames=5,eta=0,bytes=target.stat().st_si
         bad=self.submit('https://fail.example')
         good=self.submit()
         with patch.object(rq,'RENDERER',fixture):
-            rq.worker(argparse.Namespace(once=True))
+            rq.worker(argparse.Namespace(once=True,max_parallel=2,min_ram_mb=1,ram_target=100,cpu_target=100,cooldown=0,sample_interval=.1))
         self.assertEqual(rq.get_job(bad)['status'],'failed')
         result=rq.get_job(good)
         self.assertEqual(result['status'],'completed')
@@ -79,7 +79,7 @@ p.update(stage='completed',progress=100,frames=5,eta=0,bytes=target.stat().st_si
         self.assertEqual(data['counts']['completed'],1)
         self.assertEqual(data['counts']['failed'],1)
         self.assertFalse(data['worker']['online'])
-        self.assertEqual(client.post('/api/jobs').status_code,405)
+        self.assertEqual(client.post('/api/jobs').status_code,403)
         self.assertEqual(client.get(f'/api/jobs/{good}/log').get_json()['text'].strip(),'fixture done')
         response=client.get(f'/video/{good}',headers={'Range':'bytes=0-31'})
         self.assertEqual(response.status_code,206)

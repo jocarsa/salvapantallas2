@@ -4,7 +4,7 @@ Description=Jocarsa Renderfarm Flask Monitor
 [Service]
 Type=simple
 WorkingDirectory=%h/jocarsa-renderfarm
-ExecStart=%h/jocarsa-renderfarm/.venv/bin/python -u %h/jocarsa-renderfarm/app.py
+ExecStart=%h/jocarsa-renderfarm/.venv/bin/python -u %h/jocarsa-renderfarm/app.py --port 5001
 Restart=on-failure
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
