@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <title>Laberinto autónomo</title>
+    <style>
+      *{
+        box-sizing:border-box;
+      }
+
+      body{
+        margin:0;
+        padding:0;
+        background:black;
+        display:flex;
+        justify-content:center;
+        align-items:center;
+        width:100vw;
+        height:100vh;
+        overflow:hidden;
+      }
+
+      canvas{
+        display:block;
+        background:black;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas></canvas>
+    <script>
+
+      // ==========================================
+      // PARÁMETROS DE CONFIGURACIÓN
+      // ==========================================
+
+      let ancho, fps, proporcionPared, esperaReinicio;
+let grosorPared, grosorCamino, margen, grosorRecorrido;
+let grosorSolucion, radioPersonaje, intervalo;
+let colorFondo, colorCamino, colorRecorrido, colorSolucion;
+let colorPersonaje, colorSalida;
+let iniciox, inicioy;
+
+function azar(min,max){ return min + Math.random()*(max-min); }
+function entero(min,max){ return Math.floor(azar(min,max+1)); }
+function configurar(){
+  ancho = entero(12,80);
+  fps = entero(100,800);
+  proporcionPared = azar(0.15,0.55);
+  esperaReinicio = entero(1000,5000);
+  grosorPared = ancho*proporcionPared;
+  grosorCamino = ancho-grosorPared;
+  margen = grosorPared/2;
+  grosorRecorrido = grosorCamino*azar(0.15,0.40);
+  grosorSolucion = grosorCamino*azar(0.48,0.75);
+  radioPersonaje = grosorCamino*azar(0.22,0.43);
+  intervalo = 1000/fps;
+  const h = entero(0,359);
+  const c = (d,s,l) => `hsl(${(h+d)%360}, ${s}%, ${l}%)`;
+  const oscuro = Math.random()<0.75;
+  colorFondo = c(0,entero(15,65),oscuro?entero(3,18):entero(80,95));
+  colorCamino = c(entero(0,60),entero(15,60),oscuro?entero(75,95):entero(8,25));
+  colorRecorrido = c(110,90,oscuro?35:65);
+  colorSolucion = c(210,95,oscuro?38:70);
+  colorPersonaje = c(270,95,50);
+  colorSalida = c(30,95,50);
+  document.body.style.background = colorFondo;
+  lienzo.style.background = colorFondo;
+}
+
+// ==========================================
+      // LIENZO Y VARIABLES
+      // ==========================================
+
+      let lienzo = document.querySelector("canvas");
+      let contexto = lienzo.getContext("2d");
+
+      let columnas;
+      let filas;
+
+      let x;
+      let y;
+
+      let finalx;
+      let finaly;
+
+      let personajex;
+      let personajey;
+
+      let visitadas;
+      let conexiones;
+      let exploradas;
+
+      let camino;
+      let recorrido;
+
+      let temporizador;
+
+      let direcciones = [
+        [1,0],
+        [-1,0],
+        [0,1],
+        [0,-1]
+      ];
+
+      // ==========================================
+      // INICIALIZACIÓN
+      // ==========================================
+
+      function iniciar(){
+
+        clearTimeout(temporizador);
+configurar();
+
+        // Adaptamos ancho y alto independientemente
+        columnas = Math.max(
+          1,
+          Math.floor(window.innerWidth/ancho)
+        );
+
+        filas = Math.max(
+          1,
+          Math.floor(window.innerHeight/ancho)
+        );
+
+        lienzo.width = columnas*ancho;
+        lienzo.height = filas*ancho;
+
+        // Reiniciamos las posiciones
+
+  iniciox = entero(0,columnas-1);
+  inicioy = entero(0,filas-1);
+  if(Math.random()<0.5) iniciox = Math.random()<0.5?0:columnas-1;
+  else inicioy = Math.random()<0.5?0:filas-1;
+  x = iniciox; y = inicioy;
+
+        finalx = iniciox; finaly = inicioy;
+
+        personajex = iniciox; personajey = inicioy;
+
+        // Reiniciamos las matrices
+        visitadas = [];
+        conexiones = [];
+        exploradas = [];
+
+        camino = [];
+        recorrido = [];
+
+        // Creamos las matrices
+        for(let i = 0; i < filas; i++){
+
+          visitadas[i] = [];
+          conexiones[i] = [];
+          exploradas[i] = [];
+
+          for(let j = 0; j < columnas; j++){
+
+            visitadas[i][j] = false;
+            conexiones[i][j] = [];
+            exploradas[i][j] = false;
+
+          }
+        }
+
+        // Limpiamos el lienzo
+        contexto.clearRect(
+          0,0,
+          lienzo.width,
+          lienzo.height
+        );
+
+        // Dibujamos la casilla inicial
+        contexto.fillStyle = colorCamino;
+
+        contexto.fillRect(
+ iniciox*ancho+margen, inicioy*ancho+margen,
+          grosorCamino,
+          grosorCamino
+        );
+
+        visitadas[inicioy][iniciox] = true;
+        camino.push([iniciox,inicioy]);
+
+        circulo(iniciox,inicioy,colorPersonaje);
+
+        temporizador = setTimeout(avanzar,intervalo);
+      }
+
+      // ==========================================
+      // FUNCIONES DE DIBUJO
+      // ==========================================
+
+      function circulo(x,y,color){
+
+        contexto.beginPath();
+        contexto.fillStyle = color;
+
+        contexto.arc(
+          x*ancho+ancho/2,
+          y*ancho+ancho/2,
+          radioPersonaje,
+          0,
+          Math.PI*2
+        );
+
+        contexto.fill();
+      }
+
+      function segmento(x1,y1,x2,y2,color,grosor){
+
+        contexto.beginPath();
+
+        contexto.strokeStyle = color;
+        contexto.lineWidth = grosor;
+        contexto.lineCap = "square";
+
+        contexto.moveTo(
+          x1*ancho+ancho/2,
+          y1*ancho+ancho/2
+        );
+
+        contexto.lineTo(
+          x2*ancho+ancho/2,
+          y2*ancho+ancho/2
+        );
+
+        contexto.stroke();
+      }
+
+      // Restauramos la casilla anterior del personaje
+      function restaurarCasilla(x,y){
+
+        // Recuperamos el fondo blanco del camino
+        contexto.fillStyle = colorCamino;
+
+        contexto.fillRect(
+          x*ancho+margen,
+          y*ancho+margen,
+          grosorCamino,
+          grosorCamino
+        );
+
+        // Recuperamos los recorridos azules existentes
+        for(let conexion of conexiones[y][x]){
+
+          let conexionx = conexion[0];
+          let conexiony = conexion[1];
+
+          if(exploradas[conexiony][conexionx]){
+
+            segmento(
+              x,y,
+              conexionx,conexiony,
+              colorRecorrido,
+              grosorRecorrido
+            );
+
+          }
+        }
+      }
+
+      // ==========================================
+      // GENERACIÓN DEL LABERINTO
+      // ==========================================
+
+      function avanzar(){
+
+        let disponibles = [];
+
+        // Buscamos casillas disponibles
+        for(let direccion of direcciones){
+
+          let nuevax = x+direccion[0];
+          let nuevay = y+direccion[1];
+
+          if(
+            nuevax >= 0 &&
+            nuevax < columnas &&
+            nuevay >= 0 &&
+            nuevay < filas &&
+            !visitadas[nuevay][nuevax]
+          ){
+
+            disponibles.push([nuevax,nuevay]);
+
+          }
+        }
+
+        if(disponibles.length > 0){
+
+          // Elegimos una dirección aleatoria
+          let aleatorio = Math.floor(
+            Math.random()*disponibles.length
+          );
+
+          let nuevax = disponibles[aleatorio][0];
+          let nuevay = disponibles[aleatorio][1];
+
+          // Dibujamos el camino blanco
+          segmento(
+            x,y,
+            nuevax,nuevay,
+            colorCamino,
+            grosorCamino
+          );
+
+          // Guardamos las conexiones
+          conexiones[y][x].push([nuevax,nuevay]);
+          conexiones[nuevay][nuevax].push([x,y]);
+
+          // Avanzamos
+          x = nuevax;
+          y = nuevay;
+
+          // Guardamos la última casilla periférica
+          if(
+            x == 0 ||
+            y == 0 ||
+            x == columnas-1 ||
+            y == filas-1
+          ){
+
+            finalx = x;
+            finaly = y;
+
+          }
+
+          visitadas[y][x] = true;
+          camino.push([x,y]);
+
+        }else{
+
+          // Retrocedemos
+          camino.pop();
+
+          // Terminamos de generar el laberinto
+          if(camino.length == 0){
+
+            circulo(iniciox,inicioy,colorPersonaje);
+            circulo(finalx,finaly,colorSalida);
+
+            // Inicializamos el personaje
+            exploradas[inicioy][iniciox] = true;
+            recorrido.push([iniciox,inicioy]);
+
+            // Comenzamos a explorar
+            temporizador = setTimeout(explorar,entero(200,800));
+
+            return;
+          }
+
+          x = camino[camino.length-1][0];
+          y = camino[camino.length-1][1];
+        }
+
+        circulo(iniciox,inicioy,colorPersonaje);
+
+        temporizador = setTimeout(avanzar,intervalo);
+      }
+
+      // ==========================================
+      // EXPLORACIÓN DEL LABERINTO
+      // ==========================================
+
+      function explorar(){
+
+        // Comprobamos si hemos encontrado la salida
+        if(
+          personajex == finalx &&
+          personajey == finaly
+        ){
+
+          // Dibujamos el camino correcto en verde
+          for(let i = 1; i < recorrido.length; i++){
+
+            segmento(
+              recorrido[i-1][0],
+              recorrido[i-1][1],
+              recorrido[i][0],
+              recorrido[i][1],
+              colorSolucion,
+              grosorSolucion
+            );
+
+          }
+
+          circulo(finalx,finaly,colorSolucion);
+
+          console.log("¡Salida encontrada!");
+
+          // Reiniciamos después de cinco segundos
+          temporizador = setTimeout(
+            iniciar,
+            esperaReinicio
+          );
+
+          return;
+        }
+
+        let disponibles = [];
+
+        // Guardamos la posición anterior
+        let anteriorx = personajex;
+        let anteriory = personajey;
+
+        // Buscamos conexiones sin explorar
+        for(
+          let conexion of conexiones[personajey][personajex]
+        ){
+
+          let nuevax = conexion[0];
+          let nuevay = conexion[1];
+
+          if(!exploradas[nuevay][nuevax]){
+
+            disponibles.push([nuevax,nuevay]);
+
+          }
+        }
+
+        if(disponibles.length > 0){
+
+          // Elegimos una dirección aleatoria
+          let aleatorio = Math.floor(
+            Math.random()*disponibles.length
+          );
+
+          personajex = disponibles[aleatorio][0];
+          personajey = disponibles[aleatorio][1];
+
+          // Marcamos la nueva casilla como explorada
+          exploradas[personajey][personajex] = true;
+
+          recorrido.push([personajex,personajey]);
+
+        }else{
+
+          // Callejón sin salida: retrocedemos
+          recorrido.pop();
+
+          if(recorrido.length == 0){
+
+            temporizador = setTimeout(
+              iniciar,
+              esperaReinicio
+            );
+
+            return;
+          }
+
+          personajex = recorrido[recorrido.length-1][0];
+          personajey = recorrido[recorrido.length-1][1];
+
+        }
+
+        // Restauramos la casilla anterior
+        restaurarCasilla(anteriorx,anteriory);
+
+        // Dibujamos el recorrido azul continuo
+        segmento(
+          anteriorx,anteriory,
+          personajex,personajey,
+          colorRecorrido,
+          grosorRecorrido
+        );
+
+        // Mantenemos visible la salida
+        circulo(finalx,finaly,colorSalida);
+
+        // Dibujamos el personaje verde
+        circulo(personajex,personajey,colorPersonaje);
+
+        // Continuamos la exploración
+        temporizador = setTimeout(explorar,intervalo);
+      }
+
+      // ==========================================
+      // ARRANQUE DEL PROGRAMA
+      // ==========================================
+
+      window.addEventListener("resize",iniciar);
+
+      iniciar();
+
+    </script>
+  </body>
+</html>
