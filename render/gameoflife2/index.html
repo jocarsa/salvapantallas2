@@ -1,0 +1,499 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Organic Game of Life</title>
+
+<style>
+    * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+    }
+
+    body {
+        background: black;
+        overflow: hidden;
+    }
+
+    canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+    }
+</style>
+</head>
+<body>
+
+<canvas></canvas>
+
+<script>
+
+// =========================================
+// CONFIGURATION
+// =========================================
+
+const FPS = 30;
+
+const MIN_CELL_SIZE = 6;
+const MAX_CELL_SIZE = 24;
+
+const MAX_COVERAGE = 0.95;
+const MAX_GENERATIONS = 3000;
+
+const SMOOTHNESS = 0.85;
+const CONTOUR_THRESHOLD = 0.42;
+const TRAIL_FADE = 0.012;
+
+const COLOR_SPEED = 0.35;
+
+// =========================================
+// CANVAS
+// =========================================
+
+const canvas = document.querySelector("canvas");
+const ctx = canvas.getContext("2d");
+
+let cellSize, columns, rows;
+let grid, nextGrid, visited, field;
+
+let hue, generation, painted;
+let population, stagnation;
+let lastTime = 0;
+
+function random(min, max) {
+    return min + Math.random() * (max - min);
+}
+
+// =========================================
+// INITIALIZATION
+// =========================================
+
+function restart() {
+
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    cellSize = Math.floor(
+        random(MIN_CELL_SIZE, MAX_CELL_SIZE + 1)
+    );
+
+    columns = Math.ceil(canvas.width / cellSize) + 1;
+    rows = Math.ceil(canvas.height / cellSize) + 1;
+
+    const total = columns * rows;
+
+    grid = new Uint8Array(total);
+    nextGrid = new Uint8Array(total);
+    visited = new Uint8Array(total);
+    field = new Float32Array(total);
+
+    hue = random(0, 360);
+
+    generation = 0;
+    painted = 0;
+    stagnation = 0;
+    population = 0;
+
+    const density = random(0.18, 0.42);
+
+    for (let i = 0; i < total; i++) {
+        grid[i] = Math.random() < density ? 1 : 0;
+        population += grid[i];
+    }
+
+    ctx.fillStyle = "black";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    draw();
+}
+
+// =========================================
+// GAME OF LIFE
+// =========================================
+
+function getCell(x, y) {
+
+    x = (x + columns) % columns;
+    y = (y + rows) % rows;
+
+    return grid[y * columns + x];
+}
+
+function countNeighbours(x, y) {
+
+    let count = 0;
+
+    for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+
+            if (dx === 0 && dy === 0) continue;
+
+            count += getCell(x + dx, y + dy);
+        }
+    }
+
+    return count;
+}
+
+function update() {
+
+    population = 0;
+
+    let changes = 0;
+
+    for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < columns; x++) {
+
+            const i = y * columns + x;
+            const neighbours = countNeighbours(x, y);
+
+            nextGrid[i] = grid[i]
+                ? Number(
+                    neighbours === 2 ||
+                    neighbours === 3
+                )
+                : Number(neighbours === 3);
+
+            if (nextGrid[i] !== grid[i]) {
+                changes++;
+            }
+
+            population += nextGrid[i];
+        }
+    }
+
+    [grid, nextGrid] = [nextGrid, grid];
+
+    stagnation = changes === 0
+        ? stagnation + 1
+        : 0;
+
+    generation++;
+
+    hue = (hue + COLOR_SPEED) % 360;
+}
+
+// =========================================
+// SMOOTH SCALAR FIELD
+// =========================================
+
+function calculateField() {
+
+    for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < columns; x++) {
+
+            const i = y * columns + x;
+
+            let sum = getCell(x, y) * 4;
+
+            sum += getCell(x - 1, y) * 2;
+            sum += getCell(x + 1, y) * 2;
+            sum += getCell(x, y - 1) * 2;
+            sum += getCell(x, y + 1) * 2;
+
+            sum += getCell(x - 1, y - 1);
+            sum += getCell(x + 1, y - 1);
+            sum += getCell(x - 1, y + 1);
+            sum += getCell(x + 1, y + 1);
+
+            const blurred = sum / 16;
+
+            field[i] =
+                grid[i] * (1 - SMOOTHNESS) +
+                blurred * SMOOTHNESS;
+
+            if (grid[i] && !visited[i]) {
+
+                visited[i] = 1;
+                painted++;
+            }
+        }
+    }
+}
+
+// =========================================
+// MARCHING SQUARES
+// =========================================
+
+function interpolate(a, b) {
+
+    if (Math.abs(b - a) < 0.00001) {
+        return 0.5;
+    }
+
+    return Math.max(
+        0,
+        Math.min(
+            1,
+            (CONTOUR_THRESHOLD - a) / (b - a)
+        )
+    );
+}
+
+function polygon(path, points) {
+
+    path.moveTo(
+        points[0][0],
+        points[0][1]
+    );
+
+    for (let i = 1; i < points.length; i++) {
+
+        path.lineTo(
+            points[i][0],
+            points[i][1]
+        );
+    }
+
+    path.closePath();
+}
+
+function marchingSquares() {
+
+    const surface = new Path2D();
+
+    for (let y = 0; y < rows - 1; y++) {
+        for (let x = 0; x < columns - 1; x++) {
+
+            const i = y * columns + x;
+
+            const a = field[i];
+            const b = field[i + 1];
+            const c = field[i + columns + 1];
+            const d = field[i + columns];
+
+            const state =
+                (a >= CONTOUR_THRESHOLD ? 8 : 0) |
+                (b >= CONTOUR_THRESHOLD ? 4 : 0) |
+                (c >= CONTOUR_THRESHOLD ? 2 : 0) |
+                (d >= CONTOUR_THRESHOLD ? 1 : 0);
+
+            if (state === 0) continue;
+
+            const px = x * cellSize;
+            const py = y * cellSize;
+            const s = cellSize;
+
+            // Corners
+
+            const A = [px, py];
+            const B = [px + s, py];
+            const C = [px + s, py + s];
+            const D = [px, py + s];
+
+            // Interpolated edge positions
+
+            const T = [
+                px + interpolate(a, b) * s,
+                py
+            ];
+
+            const R = [
+                px + s,
+                py + interpolate(b, c) * s
+            ];
+
+            const U = [
+                px + interpolate(d, c) * s,
+                py + s
+            ];
+
+            const L = [
+                px,
+                py + interpolate(a, d) * s
+            ];
+
+            switch (state) {
+
+                case 1:
+                    polygon(surface, [D, L, U]);
+                    break;
+
+                case 2:
+                    polygon(surface, [C, U, R]);
+                    break;
+
+                case 3:
+                    polygon(surface, [D, L, R, C]);
+                    break;
+
+                case 4:
+                    polygon(surface, [B, R, T]);
+                    break;
+
+                case 5:
+
+                    if (
+                        (a + b + c + d) / 4 >=
+                        CONTOUR_THRESHOLD
+                    ) {
+                        polygon(
+                            surface,
+                            [T, B, R, U, D, L]
+                        );
+                    } else {
+                        polygon(surface, [B, R, T]);
+                        polygon(surface, [D, L, U]);
+                    }
+
+                    break;
+
+                case 6:
+                    polygon(surface, [T, B, C, U]);
+                    break;
+
+                case 7:
+                    polygon(surface, [T, B, C, D, L]);
+                    break;
+
+                case 8:
+                    polygon(surface, [A, T, L]);
+                    break;
+
+                case 9:
+                    polygon(surface, [A, T, U, D]);
+                    break;
+
+                case 10:
+
+                    if (
+                        (a + b + c + d) / 4 >=
+                        CONTOUR_THRESHOLD
+                    ) {
+                        polygon(
+                            surface,
+                            [A, T, R, C, U, L]
+                        );
+                    } else {
+                        polygon(surface, [A, T, L]);
+                        polygon(surface, [C, U, R]);
+                    }
+
+                    break;
+
+                case 11:
+                    polygon(surface, [A, T, R, C, D]);
+                    break;
+
+                case 12:
+                    polygon(surface, [A, B, R, L]);
+                    break;
+
+                case 13:
+                    polygon(surface, [A, B, R, U, D]);
+                    break;
+
+                case 14:
+                    polygon(surface, [A, B, C, U, L]);
+                    break;
+
+                case 15:
+                    polygon(surface, [A, B, C, D]);
+                    break;
+            }
+        }
+    }
+
+    return surface;
+}
+
+// =========================================
+// ORGANIC RENDERING
+// =========================================
+
+function draw() {
+
+    calculateField();
+
+    // Gradually fade previous generations
+
+    ctx.fillStyle = `rgba(0, 0, 0, ${TRAIL_FADE})`;
+
+    ctx.fillRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+
+    // Calculate organic geometry
+
+    const surface = marchingSquares();
+
+    // Continuous colour gradient
+
+    const gradient = ctx.createLinearGradient(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+
+    gradient.addColorStop(
+        0,
+        `hsl(${hue}, 85%, 55%)`
+    );
+
+    gradient.addColorStop(
+        0.5,
+        `hsl(${(hue + 45) % 360}, 90%, 65%)`
+    );
+
+    gradient.addColorStop(
+        1,
+        `hsl(${(hue + 90) % 360}, 85%, 50%)`
+    );
+
+    // Solid organic shapes
+    // No strokes, outlines or white contours
+
+    ctx.fillStyle = gradient;
+    ctx.fill(surface);
+}
+
+// =========================================
+// ANIMATION LOOP
+// =========================================
+
+function animate(time) {
+
+    requestAnimationFrame(animate);
+
+    if (time - lastTime < 1000 / FPS) {
+        return;
+    }
+
+    lastTime = time;
+
+    update();
+    draw();
+
+    const coverage = painted / (columns * rows);
+
+    if (
+        coverage >= MAX_COVERAGE ||
+        population === 0 ||
+        stagnation > 30 ||
+        generation >= MAX_GENERATIONS
+    ) {
+        restart();
+    }
+}
+
+// =========================================
+// START
+// =========================================
+
+window.addEventListener("resize", restart);
+
+restart();
+
+requestAnimationFrame(animate);
+
+</script>
+
+</body>
+</html>
+

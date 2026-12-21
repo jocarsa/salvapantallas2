@@ -1,0 +1,209 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Game of Life</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: black;
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+    </style>
+</head>
+<body>
+<canvas></canvas>
+
+<script>
+const canvas = document.querySelector("canvas");
+const ctx = canvas.getContext("2d");
+
+// Configuration
+const FPS = 30;
+const MIN_CELL_SIZE = 3;
+const MAX_CELL_SIZE = 20;
+const MAX_COVERAGE = 0.95;
+const MAX_GENERATIONS = 3000;
+
+let cellSize, columns, rows;
+let grid, nextGrid, visited;
+let hue, generation, painted;
+let stagnation, population;
+let lastTime = 0;
+
+function random(min, max) {
+    return min + Math.random() * (max - min);
+}
+
+function restart() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    cellSize = Math.floor(
+        random(MIN_CELL_SIZE, MAX_CELL_SIZE + 1)
+    );
+
+    columns = Math.ceil(canvas.width / cellSize);
+    rows = Math.ceil(canvas.height / cellSize);
+
+    const total = columns * rows;
+
+    grid = new Uint8Array(total);
+    nextGrid = new Uint8Array(total);
+    visited = new Uint8Array(total);
+
+    hue = random(0, 360);
+    generation = 0;
+    painted = 0;
+    stagnation = 0;
+    population = 0;
+
+    ctx.fillStyle = "black";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Random initial density
+    const density = random(0.15, 0.45);
+
+    for (let i = 0; i < total; i++) {
+        grid[i] = Math.random() < density ? 1 : 0;
+    }
+
+    draw();
+}
+
+function countNeighbours(x, y) {
+    let count = 0;
+
+    for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+
+            if (dx === 0 && dy === 0) continue;
+
+            // Wrap around screen boundaries
+            const nx = (x + dx + columns) % columns;
+            const ny = (y + dy + rows) % rows;
+
+            count += grid[ny * columns + nx];
+        }
+    }
+
+    return count;
+}
+
+function update() {
+    let changes = 0;
+    population = 0;
+
+    for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < columns; x++) {
+
+            const i = y * columns + x;
+            const neighbours = countNeighbours(x, y);
+            const alive = grid[i];
+
+            // Conway's Game of Life rules
+            nextGrid[i] = alive
+                ? (neighbours === 2 || neighbours === 3 ? 1 : 0)
+                : (neighbours === 3 ? 1 : 0);
+
+            if (nextGrid[i] !== alive) changes++;
+
+            population += nextGrid[i];
+        }
+    }
+
+    [grid, nextGrid] = [nextGrid, grid];
+
+    stagnation = changes === 0 ? stagnation + 1 : 0;
+
+    generation++;
+    hue = (hue + 0.7) % 360;
+}
+
+function draw() {
+    for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < columns; x++) {
+
+            const i = y * columns + x;
+
+            if (grid[i]) {
+
+                if (!visited[i]) {
+                    visited[i] = 1;
+                    painted++;
+                }
+
+                const localHue = (
+                    hue +
+                    x / columns * 60 +
+                    y / rows * 60
+                ) % 360;
+
+                ctx.fillStyle =
+                    `hsl(${localHue}, 85%, 65%)`;
+
+                ctx.fillRect(
+                    x * cellSize,
+                    y * cellSize,
+                    cellSize,
+                    cellSize
+                );
+
+            } else if (visited[i]) {
+
+                // Persistent, darker coloured trails
+                ctx.fillStyle = "rgba(0, 0, 0, 0.025)";
+
+                ctx.fillRect(
+                    x * cellSize,
+                    y * cellSize,
+                    cellSize,
+                    cellSize
+                );
+            }
+        }
+    }
+}
+
+function animate(time) {
+    requestAnimationFrame(animate);
+
+    if (time - lastTime < 1000 / FPS) return;
+
+    lastTime = time;
+
+    update();
+    draw();
+
+    const coverage = painted / (columns * rows);
+
+    if (
+        coverage >= MAX_COVERAGE ||
+        population === 0 ||
+        stagnation > 30 ||
+        generation >= MAX_GENERATIONS
+    ) {
+        restart();
+    }
+}
+
+window.addEventListener("resize", restart);
+
+restart();
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
+
