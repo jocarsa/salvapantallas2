@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Autonomous Ellipse Drawing</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#070a11;cursor:none}body{display:grid;place-items:center}canvas{display:block;width:min(100vw,177.77778vh);height:auto;aspect-ratio:16/9}</style></head><body><canvas id="scene" width="1920" height="1080"></canvas><script>
+'use strict';
+// Configuration
+const INITIAL_DIRECTION=37; // degrees
+const SPEED=22; // pixels per simulation step at 60 Hz
+const RANDOM_DIRECTION_ON_RESET=true;
+const MAX_DENSITY=.32; // fraction of ellipse covered by visible ink
+const MAX_CYCLE_SECONDS=150; // fallback for repeating trajectories
+const CHECK_INTERVAL=1;
+const canvas=document.querySelector('#scene'),ctx=canvas.getContext('2d');
+const W=1920,H=1080,cx=W/2,cy=H/2;
+const PADDING=65,BALL_RADIUS=10,SHAPE=.65;
+const trail=document.createElement('canvas');trail.width=W;trail.height=H;
+const ink=trail.getContext('2d',{willReadFrequently:true});
+let ball,last=null,accumulator=0,age=0,lastCheck=0,distance=0;
+function geometry(){const maxA=W/2-PADDING-BALL_RADIUS,maxB=H/2-PADDING-BALL_RADIUS;const circle=Math.min(maxA,maxB);return {a:circle+(maxA-circle)*SHAPE,b:circle+(maxB-circle)*SHAPE};}
+
+function reset(first=false){
+ const angle=(first||!RANDOM_DIRECTION_ON_RESET?INITIAL_DIRECTION:Math.random()*360)*Math.PI/180;
+ ball={x:cx,y:cy,vx:Math.cos(angle)*SPEED,vy:Math.sin(angle)*SPEED};
+ ink.clearRect(0,0,W,H);age=0;lastCheck=0;distance=0;accumulator=0;
+}
+function density(){
+ const pixels=ink.getImageData(0,0,W,H).data;
+ const {a,b}=geometry();let covered=0,total=0;
+ for(let y=Math.ceil(cy-b);y<=cy+b;y+=3){
+  const span=a*Math.sqrt(Math.max(0,1-((y-cy)/b)**2));
+  for(let x=Math.ceil(cx-span);x<=cx+span;x+=3){total++;if(pixels[(y*W+x)*4+3]>64)covered++;}
+ }
+ return total?covered/total:0;
+}
+function advance(dt){const {a,b}=geometry();let remaining=dt,loops=0;while(remaining>1e-7&&loops++<12){const x=ball.x-cx,y=ball.y-cy,vx=ball.vx,vy=ball.vy;
+const A=vx*vx/(a*a)+vy*vy/(b*b),B=2*(x*vx/(a*a)+y*vy/(b*b)),C=x*x/(a*a)+y*y/(b*b)-1;
+const D=B*B-4*A*C;let hit=Infinity;if(D>=0){const root=Math.sqrt(D),t1=(-B-root)/(2*A),t2=(-B+root)/(2*A);if(t1>1e-8)hit=t1;else if(t2>1e-8)hit=t2;}
+const step=Math.min(remaining,hit);const oldX=ball.x,oldY=ball.y;ball.x+=vx*step;ball.y+=vy*step;
+ink.beginPath();ink.moveTo(oldX,oldY);ink.lineTo(ball.x,ball.y);ink.strokeStyle='#64d9fa';ink.lineWidth=2;ink.stroke();remaining-=step; distance+=step*Math.hypot(vx,vy);
+if(hit>step+1e-8||!Number.isFinite(hit))break;
+let nx=(ball.x-cx)/(a*a),ny=(ball.y-cy)/(b*b);const norm=Math.hypot(nx,ny);nx/=norm;ny/=norm;
+const dot=ball.vx*nx+ball.vy*ny;ball.vx-=2*dot*nx;ball.vy-=2*dot*ny;
+ball.x-=nx*1e-5;ball.y-=ny*1e-5;
+}}
+function draw(){ctx.clearRect(0,0,W,H);ctx.drawImage(trail,0,0);const {a,b}=geometry();const r=BALL_RADIUS;
+ctx.beginPath();ctx.ellipse(cx,cy,a+r,b+r,0,0,Math.PI*2);ctx.strokeStyle='#526078';ctx.lineWidth=3;ctx.stroke();
+ctx.beginPath();ctx.arc(ball.x,ball.y,r,0,Math.PI*2);ctx.fillStyle='#ffb65b';ctx.shadowColor='#ffb65b';ctx.shadowBlur=22;ctx.fill();ctx.shadowBlur=0;
+}
+
+function frame(now){
+ if(last===null)last=now;
+ const elapsed=Math.min((now-last)/1000,.05);last=now;
+ age+=elapsed;accumulator+=elapsed*60;
+ while(accumulator>=1){advance(1);accumulator-=1;}
+ if(age>=MAX_CYCLE_SECONDS){reset();}
+ else if(age-lastCheck>=CHECK_INTERVAL){lastCheck=age;if(density()>=MAX_DENSITY)reset();}
+ draw();requestAnimationFrame(frame);
+}
+reset(true);requestAnimationFrame(frame);
+</script></body></html>
