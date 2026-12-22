@@ -1,0 +1,622 @@
+
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8">
+    <style>
+      *{box-sizing:border-box;}
+      html,body{
+        width:100%;
+        height:100%;
+        margin:0;
+        padding:0;
+        overflow:hidden;
+        background:black;
+      }
+      canvas{
+        display:block;
+        width:100%;
+        height:100%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="lienzo"></canvas>
+    <script>
+      const lienzo = document.getElementById("lienzo");
+      const contexto = lienzo.getContext("2d");
+      const PI2 = Math.PI*2;
+      const SATURACION = 35;
+      let anchura,altura,cx,cy,radioMaximo;
+      let circulos = [];
+      let particulas = [];
+      let tiempo = 0;
+      let anterior = 0;
+      let paleta = [];
+      let tonoBase = 0;
+
+      function aleatorio(min,max){
+        return min+Math.random()*(max-min);
+      }
+
+      function entero(min,max){
+        return Math.floor(aleatorio(min,max+1));
+      }
+
+      function color(h,o=1,l=60){
+        return `hsla(${h},${SATURACION}%,${Math.min(100,l+8)}%,${o})`;
+      }
+
+      function generarPaleta(){
+        let esquemas = [
+          [190,205,220,235],
+          [25,35,45,55],
+          [160,175,190,205],
+          [230,250,270,290],
+          [195,215,30,45],
+          [170,190,260,280],
+          [0,20,200,220],
+          [35,45,180,200]
+        ];
+
+        paleta = esquemas[entero(0,esquemas.length-1)];
+        tonoBase = paleta[0];
+      }
+
+      function arco(r,a1,a2,grosor,tono,opacidad){
+        contexto.beginPath();
+        contexto.lineWidth = grosor;
+        contexto.strokeStyle = color(tono,opacidad);
+        contexto.arc(cx,cy,r,a1,a2);
+        contexto.stroke();
+      }
+
+      function arcoGradiente(r,a,l,g,h,o){
+        let pasos = 64;
+
+        for(let i=0;i<pasos;i++){
+          let progreso = i/pasos;
+          let inicio = a+l*progreso;
+          let final = a+l*(i+1)/pasos+0.001;
+          let intensidad = 0.25+0.75*Math.sin(progreso*Math.PI);
+
+          arco(
+            r,inicio,final,g,
+            h+progreso*35,
+            o*intensidad
+          );
+        }
+      }
+
+      function punto(r,a,tamano,h,o){
+        contexto.beginPath();
+        contexto.fillStyle = color(h,o,75);
+        contexto.arc(
+          cx+Math.cos(a)*r,
+          cy+Math.sin(a)*r,
+          tamano,0,PI2
+        );
+        contexto.fill();
+      }
+
+      function radial(r1,r2,a,g,h,o){
+        contexto.beginPath();
+        contexto.lineWidth = g;
+        contexto.strokeStyle = color(h,o);
+        contexto.moveTo(
+          cx+Math.cos(a)*r1,
+          cy+Math.sin(a)*r1
+        );
+        contexto.lineTo(
+          cx+Math.cos(a)*r2,
+          cy+Math.sin(a)*r2
+        );
+        contexto.stroke();
+      }
+
+      class Circulo{
+        constructor(r,espacio){
+          this.r = r;
+          this.t = entero(0,8);
+          this.a = aleatorio(0,PI2);
+          this.longitud = aleatorio(Math.PI*0.67,Math.PI*1.89);
+          this.v = aleatorio(0.025,0.22)*(Math.random()<0.5?-1:1);
+          this.grosor = aleatorio(1,espacio*0.65);
+          this.opacidad = aleatorio(0.4,1);
+          this.segmentos = entero(5,16);
+          this.fase = aleatorio(0,PI2);
+          this.tono = paleta[entero(0,paleta.length-1)];
+          this.codigo = entero(0,65535);
+          this.espacio = espacio;
+        }
+
+        actualizar(dt){
+          this.a += this.v*dt;
+          this.a += Math.sin(tiempo*0.3+this.fase)*dt*0.01;
+        }
+
+        dibujar(){
+          const r = this.r;
+          const a = this.a;
+          const l = this.longitud;
+          const g = this.grosor;
+          const h = this.tono;
+          const o = this.opacidad;
+          const pulso = 0.8+Math.sin(tiempo+this.fase)*0.2;
+
+          contexto.save();
+
+          switch(this.t){
+
+            // Long luminous gradient arcs
+            case 0:
+              arco(r,0,PI2,0.5,h,0.1);
+              arco(r,a,a+l,g+8,h,0.025);
+              arco(r,a,a+l,g+4,h,0.08);
+              arcoGradiente(r,a,l,g,h,o*pulso);
+              arco(r+g/2+3,a,a+l,0.7,h,o*0.6);
+              punto(r,a,2.5,h,1);
+              punto(r,a+l,2.5,h,1);
+              break;
+
+            // Wide translucent annular sectors
+            case 1:
+              contexto.beginPath();
+              contexto.arc(cx,cy,r+g/2,a,a+l);
+              contexto.arc(cx,cy,r-g/2,a+l,a,true);
+              contexto.closePath();
+              contexto.fillStyle = color(h,o*0.16);
+              contexto.fill();
+              arco(r+g/2,a,a+l,1,h,o);
+              arco(r-g/2,a,a+l,0.7,h,o*0.6);
+              radial(r-g/2,r+g/2,a,1,h,o);
+              radial(r-g/2,r+g/2,a+l,1,h,o);
+              break;
+
+            // Long segmented arcs
+            case 2:
+              for(let j=0;j<this.segmentos;j++){
+                let angulo = a+j*l/this.segmentos;
+                let longitud = l/this.segmentos*0.88;
+                let intensidad = 0.5+0.5*Math.sin(
+                  j*0.4+tiempo*0.6
+                )**2;
+
+                arco(
+                  r,angulo,angulo+longitud,
+                  g,h,o*intensidad
+                );
+              }
+
+              arco(r+g/2+3,a,a+l,0.6,h,o*0.4);
+              break;
+
+            // Parallel precision arcs
+            case 3:
+              arco(r,a,a+l,1.2,h,o);
+              arco(r+4,a,a+l,0.6,h,o*0.5);
+              arco(r-4,a,a+l,0.6,h,o*0.3);
+              punto(r,a,3,h,1);
+              punto(r,a+l,3,h,1);
+              radial(r-6,r+6,a,1,h,o);
+              radial(r-6,r+6,a+l,1,h,o);
+              break;
+
+            // Technical scales
+            case 4:
+              arco(r,0,PI2,0.5,h,0.15);
+              arco(r-7,a,a+l,1,h,o*0.5);
+
+              for(let j=0;j<120;j++){
+                let angulo = a+j*PI2/120;
+                let mayor = j%10===0;
+                let medio = j%5===0;
+                let longitud = mayor ? 12 : medio ? 7 : 3;
+
+                radial(
+                  r-longitud/2,
+                  r+longitud/2,
+                  angulo,
+                  mayor ? 1.5 : 0.6,
+                  h,
+                  mayor ? o : o*0.45
+                );
+
+                if(mayor && r>100){
+                  contexto.save();
+                  contexto.translate(
+                    cx+Math.cos(angulo)*(r+16),
+                    cy+Math.sin(angulo)*(r+16)
+                  );
+                  contexto.rotate(angulo+Math.PI/2);
+                  contexto.font = "8px monospace";
+                  contexto.textAlign = "center";
+                  contexto.fillStyle = color(h,o*0.7,75);
+                  contexto.fillText(j*3,0,0);
+                  contexto.restore();
+                }
+              }
+              break;
+
+            // Massive continuous technological bands
+            case 5:
+              arco(r,a,a+l,g,h,o*0.25);
+              arco(r+g/2,a,a+l,1,h,o);
+              arco(r-g/2,a,a+l,1,h,o*0.7);
+
+              for(let j=0;j<4;j++){
+                let inicio = a+j*l/4;
+
+                arco(
+                  r,inicio,inicio+l/4*0.9,
+                  g*0.6,h+15,o*0.8
+                );
+              }
+
+              arco(r+g/2+4,a,a+l,0.5,h,o*0.5);
+              break;
+
+            // Long circular scanner
+            case 6:
+              arco(r,0,PI2,0.5,h,0.15);
+
+              for(let j=0;j<100;j++){
+                let angulo = a-j*l/100;
+
+                arco(
+                  r,angulo,angulo+l/100+0.001,
+                  g,h,o*(1-j/100)
+                );
+              }
+
+              contexto.shadowColor = color(h,1);
+              contexto.shadowBlur = 12;
+              radial(r-g,r+g,a,1.5,h,1);
+              punto(r,a,2,h,1);
+              break;
+
+            // Orbital hexadecimal information
+            case 7:
+              arco(r,0,PI2,0.5,h,0.15);
+              arco(r-6,a,a+l,0.8,h,o*0.65);
+
+              for(let j=0;j<12;j++){
+                let angulo = a+j*PI2/12;
+
+                contexto.save();
+                contexto.translate(
+                  cx+Math.cos(angulo)*r,
+                  cy+Math.sin(angulo)*r
+                );
+                contexto.rotate(angulo+Math.PI/2);
+                contexto.fillStyle = color(h,o*0.8,75);
+                contexto.font = "9px monospace";
+                contexto.textAlign = "center";
+                contexto.fillText(
+                  (this.codigo+j*17).toString(16).toUpperCase(),
+                  0,-4
+                );
+                contexto.restore();
+
+                radial(r-3,r+3,angulo,1,h,o);
+              }
+              break;
+
+            // Long double-layer rings
+            case 8:
+              arco(r-3,0,PI2,0.5,h,o*0.2);
+              arco(r+3,0,PI2,0.5,h,o*0.2);
+              arco(r,a,a+l,g*0.6,h,o*0.8);
+              arco(r+6,a,a+l,0.8,h+25,o*0.7);
+              radial(r-6,r+6,a,1,h,o);
+              radial(r-6,r+6,a+l,1,h,o);
+              break;
+          }
+
+          contexto.restore();
+        }
+      }
+
+      class Particula{
+        constructor(){
+          this.r = aleatorio(30,radioMaximo);
+          this.a = aleatorio(0,PI2);
+          this.v = aleatorio(-0.4,0.4);
+          this.tamano = aleatorio(0.5,2);
+          this.fase = aleatorio(0,PI2);
+          this.tono = paleta[entero(0,paleta.length-1)];
+        }
+
+        dibujar(dt){
+          this.a += this.v*dt;
+          let o = 0.4+Math.sin(tiempo*2+this.fase)*0.3;
+
+          punto(this.r,this.a,this.tamano,this.tono,o);
+
+          arco(
+            this.r,
+            this.a-0.1,
+            this.a,
+            0.6,
+            this.tono,
+            o*0.5
+          );
+        }
+      }
+
+      function inicializar(){
+        let dpr = Math.min(window.devicePixelRatio || 1,2);
+        anchura = window.innerWidth;
+        altura = window.innerHeight;
+        lienzo.width = anchura*dpr;
+        lienzo.height = altura*dpr;
+        contexto.setTransform(dpr,0,0,dpr,0,0);
+        cx = anchura/2;
+        cy = altura/2;
+        radioMaximo = Math.hypot(anchura,altura)/2;
+        circulos = [];
+        particulas = [];
+
+        generarPaleta();
+
+        let espacio = aleatorio(17,30);
+
+        for(let r=50;r<radioMaximo;r+=espacio){
+          circulos.push(new Circulo(r,espacio));
+        }
+
+        for(let i=0;i<180;i++){
+          particulas.push(new Particula());
+        }
+      }
+
+      function dibujarFondo(){
+        contexto.fillStyle = "black";
+        contexto.fillRect(0,0,anchura,altura);
+
+        // Subtle atmospheric illumination
+        let gradiente = contexto.createRadialGradient(
+          cx,cy,0,cx,cy,radioMaximo
+        );
+
+        gradiente.addColorStop(0,color(tonoBase,0.065,25));
+        gradiente.addColorStop(0.5,color(tonoBase,0.025,15));
+        gradiente.addColorStop(1,"transparent");
+
+        contexto.fillStyle = gradiente;
+        contexto.fillRect(0,0,anchura,altura);
+
+        // Precision background grid
+        contexto.fillStyle = color(tonoBase,0.1);
+
+        for(let x=0;x<anchura;x+=32){
+          for(let y=0;y<altura;y+=32){
+            contexto.fillRect(x,y,1,1);
+          }
+        }
+
+        // Radial structural lines
+        for(let i=0;i<24;i++){
+          radial(
+            20,radioMaximo,
+            i*PI2/24,
+            0.5,tonoBase,0.065
+          );
+        }
+
+        // Structural rings
+        for(let r=50;r<radioMaximo;r+=100){
+          arco(r,0,PI2,0.5,tonoBase,0.08);
+        }
+
+        // Main axes
+        contexto.strokeStyle = color(tonoBase,0.15);
+        contexto.lineWidth = 0.5;
+        contexto.beginPath();
+        contexto.moveTo(cx,0);
+        contexto.lineTo(cx,altura);
+        contexto.moveTo(0,cy);
+        contexto.lineTo(anchura,cy);
+        contexto.stroke();
+      }
+
+      function dibujarNucleo(){
+        contexto.save();
+
+        arco(14,0,PI2,1,tonoBase,0.8);
+        arco(22,0,PI2,0.5,tonoBase,0.5);
+        arco(32,0,PI2,0.5,tonoBase,0.3);
+
+        for(let i=0;i<4;i++){
+          let a = tiempo*0.3+i*Math.PI/2;
+          let h = paleta[i%paleta.length];
+
+          arco(32,a,a+1.3,2,h,0.95);
+          radial(17,26,a,1,h,0.7);
+        }
+
+        contexto.shadowColor = color(tonoBase,1);
+        contexto.shadowBlur = 20;
+        punto(0,0,3+Math.sin(tiempo*3)*0.8,tonoBase,1);
+        contexto.shadowBlur = 0;
+
+        contexto.font = "8px monospace";
+        contexto.textAlign = "center";
+        contexto.fillStyle = color(tonoBase,0.8,80);
+        contexto.fillText("CORE",cx,cy+45);
+
+        contexto.restore();
+      }
+
+      function dibujarRadar(){
+        let a = tiempo*0.12;
+
+        contexto.save();
+
+        for(let i=0;i<80;i++){
+          let angulo = a-i*0.008;
+
+          contexto.beginPath();
+          contexto.moveTo(cx,cy);
+          contexto.arc(
+            cx,cy,radioMaximo,
+            angulo,angulo+0.009
+          );
+          contexto.closePath();
+          contexto.fillStyle = color(
+            tonoBase,
+            (1-i/80)*0.022
+          );
+          contexto.fill();
+        }
+
+        radial(35,radioMaximo,a,0.8,tonoBase,0.4);
+        contexto.restore();
+      }
+
+      function dibujarConexiones(){
+        for(let i=0;i<circulos.length-1;i+=3){
+          let c1 = circulos[i];
+          let c2 = circulos[i+1];
+          let a = c1.a;
+          let b = a+0.08;
+
+          contexto.beginPath();
+          contexto.strokeStyle = color(c1.tono,0.25);
+          contexto.lineWidth = 0.7;
+          contexto.moveTo(
+            cx+Math.cos(a)*c1.r,
+            cy+Math.sin(a)*c1.r
+          );
+          contexto.lineTo(
+            cx+Math.cos(b)*c2.r,
+            cy+Math.sin(b)*c2.r
+          );
+          contexto.stroke();
+
+          punto(c1.r,a,1.5,c1.tono,0.9);
+          punto(c2.r,b,1.5,c2.tono,0.9);
+        }
+      }
+
+      function dibujarInterfaz(){
+        contexto.save();
+        contexto.font = "10px monospace";
+        contexto.fillStyle = color(tonoBase,0.8,80);
+        contexto.textAlign = "left";
+
+        contexto.fillText("SYSTEM / RADIAL ENGINE",25,30);
+        contexto.fillText("STATUS: OPERATIONAL",25,46);
+        contexto.fillText("LAYERS: "+circulos.length,25,62);
+        contexto.fillText("T+"+tiempo.toFixed(3),25,78);
+
+        contexto.textAlign = "right";
+        contexto.fillText(
+          "CHROMATIC INTERFACE",anchura-25,30
+        );
+        contexto.fillText(
+          "SIGNAL ACQUISITION",anchura-25,46
+        );
+        contexto.fillText(
+          "VECTOR / 360.000",anchura-25,62
+        );
+
+        contexto.textAlign = "left";
+
+        // Channel indicators
+        for(let i=0;i<5;i++){
+          let valor = 0.5+Math.sin(tiempo*0.8+i*2.7)*0.45;
+          let y = altura-25-i*17;
+          let h = paleta[i%paleta.length];
+
+          contexto.fillStyle = color(h,0.12);
+          contexto.fillRect(25,y-7,100,4);
+          contexto.fillStyle = color(h,0.85);
+          contexto.fillRect(25,y-7,100*valor,4);
+          contexto.fillText(
+            "CH"+i+" / "+(valor*100).toFixed(1),
+            135,y
+          );
+        }
+
+        // Multichannel waveform
+        let gx = anchura-220;
+        let gy = altura-60;
+
+        for(let canal=0;canal<3;canal++){
+          contexto.beginPath();
+          contexto.strokeStyle = color(
+            paleta[canal%paleta.length],0.7
+          );
+          contexto.lineWidth = 0.8;
+
+          for(let i=0;i<195;i++){
+            let y = gy+
+              Math.sin(i*0.08+tiempo*3+canal*2)*12+
+              Math.sin(i*0.23+tiempo+canal)*5+
+              Math.sin(i*0.7)*2;
+
+            if(i===0){
+              contexto.moveTo(gx+i,y);
+            }else{
+              contexto.lineTo(gx+i,y);
+            }
+          }
+
+          contexto.stroke();
+        }
+
+        // Corner markers
+        contexto.strokeStyle = color(tonoBase,0.6);
+        contexto.lineWidth = 1;
+
+        for(let x of [12,anchura-12]){
+          for(let y of [12,altura-12]){
+            let dx = x<cx ? 1 : -1;
+            let dy = y<cy ? 1 : -1;
+
+            contexto.beginPath();
+            contexto.moveTo(x+dx*18,y);
+            contexto.lineTo(x,y);
+            contexto.lineTo(x,y+dy*18);
+            contexto.stroke();
+          }
+        }
+
+        contexto.restore();
+      }
+
+      function bucle(timestamp){
+        let dt = anterior
+          ? Math.min((timestamp-anterior)/1000,0.05)
+          : 0;
+
+        anterior = timestamp;
+        tiempo += dt;
+
+        dibujarFondo();
+        dibujarRadar();
+        dibujarConexiones();
+
+        for(let circulo of circulos){
+          circulo.actualizar(dt);
+          circulo.dibujar();
+        }
+
+        for(let particula of particulas){
+          particula.dibujar(dt);
+        }
+
+        dibujarNucleo();
+        dibujarInterfaz();
+
+        requestAnimationFrame(bucle);
+      }
+
+      window.addEventListener("resize",inicializar);
+      inicializar();
+      requestAnimationFrame(bucle);
+    </script>
+  </body>
+</html>
+
