@@ -23,7 +23,7 @@ Usage:
   ./renderfarm.sh status                  Show process status
   ./renderfarm.sh logs                    Follow both service logs
   ./renderfarm.sh add SOURCE W H SECONDS [FPS] [options]
-  ./renderfarm.sh list | stats | show ID | pause [ID] | resume [ID] | parallel [on|off|status]
+  ./renderfarm.sh list | stats | show ID | pause [ID] | resume [ID] | parallel [on|off|status|N]
   ./renderfarm.sh cancel ID | retry ID | delete ID | recover ID | log ID
 
 Examples:

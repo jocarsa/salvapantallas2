@@ -15,6 +15,11 @@
     <div class="heading-controls" aria-label="Scheduler controls">
       <div id="worker" class="worker-chip"><span class="status-dot"></span><span>Checking scheduler</span></div>
       <div class="control-group"><span class="control-label">Processing mode</span><button id="parallel" class="action" aria-pressed="true" disabled>Parallel: on</button></div>
+      <form id="parallel-limit-form" class="control-group" aria-label="Maximum concurrent jobs">
+        <label for="parallel-limit" class="control-label">Max jobs</label>
+        <input id="parallel-limit" class="limit-input" type="number" min="1" max="32" step="1" required aria-label="Maximum concurrent jobs" disabled>
+        <button id="apply-limit" type="submit" class="action" disabled>Apply</button>
+      </form>
       <button id="scheduling" class="action primary" disabled>Pause scheduling</button>
     </div>
     <div class="top-right">{% if not can_control %}<span class="tag paused" title="Use a local connection or SSH tunnel to control jobs">Read-only monitor</span>{% endif %}<span id="connection" class="connection"><i></i> Connecting</span><span id="updated" class="muted"></span></div>

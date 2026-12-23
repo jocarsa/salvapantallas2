@@ -358,3 +358,27 @@ The launcher now supervises both Python services and restarts unexpected exits a
 ### Output FPS per job
 
 `./renderfarm.sh add examples/animation.html 1920 1080 60 25` submits 60 seconds at 25 FPS. The optional fifth positional argument accepts integers from 1 to 120; omission defaults to 30. `--fps 25` remains supported. Conflicting values are rejected.
+
+## Change parallel limit without restarting
+
+```bash
+./renderfarm.sh parallel 8       # enable parallel mode with up to 8 simultaneous jobs
+./renderfarm.sh parallel 2       # lower limit; running jobs are not interrupted
+./renderfarm.sh parallel status  # configured and effective limits
+./renderfarm.sh parallel off     # sequential mode (effective limit 1)
+./renderfarm.sh parallel on      # restore remembered parallel limit
+```
+
+The dashboard has a **Max jobs** numeric field (1–32) and an Apply button.
+These settings are stored in SQLite and take effect on the next scheduler
+admission cycle. Resource thresholds and launch cooldown remain in force.
+Lowering the limit drains existing jobs naturally, including paused jobs
+(which occupy their slots until resumed/finished). Numeric changes enable
+parallel mode, but do not resume globally paused scheduling.
+
+The startup option `--max-parallel` seeds the limit on the first worker start
+when no persistent limit exists; once saved, the database value wins even
+after a supervisor restart. To change it thereafter, use `parallel N`.
+A full `clean --yes` resets the limit. Individual FFmpeg thread counts on
+already-running jobs do not change; automatic thread allocation for new
+jobs uses the current effective concurrency limit.

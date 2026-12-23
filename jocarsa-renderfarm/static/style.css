@@ -155,3 +155,6 @@ footer{flex:none;min-height:34px;padding:4px 13px;display:flex;justify-content:s
   .active-grid:not(:has(.active-card:only-child)) .frame-box{max-height:clamp(100px,calc((100dvh - 620px)/2),190px)}
   .active-info{padding:8px 10px}.active-controls{margin-top:5px}
 }
+
+.limit-input{width:64px;min-width:0;background:#171c23;color:var(--text);border:1px solid var(--line);border-radius:5px;padding:7px 5px;}
+.limit-input:disabled{opacity:.55}

@@ -26,6 +26,9 @@ VIDEOS = DATA / 'videos'
 LOGS = DATA / 'logs'
 RENDERER = BASE / 'record_web.py'
 POLL = 1.0
+MIN_PARALLEL = 1
+MAX_PARALLEL = 32
+DEFAULT_PARALLEL = 4
 STATUSES = ('pending', 'rendering', 'completed', 'failed', 'cancelled')
 
 
@@ -109,12 +112,14 @@ def add_job(args):
     return job_id
 
 
-def claim():
+def claim(active_count=0):
     with connect() as db:
         db.execute('BEGIN IMMEDIATE')
         if db.execute("SELECT value FROM settings WHERE key='paused'").fetchone()['value']=='1':
             return None
-        if db.execute("SELECT value FROM settings WHERE key='parallel_enabled'").fetchone()[0]=='0' and db.execute("SELECT 1 FROM jobs WHERE status='rendering' LIMIT 1").fetchone():
+        settings = parallel_settings(db)
+        running = db.execute("SELECT COUNT(*) FROM jobs WHERE status='rendering'").fetchone()[0]
+        if max(running, active_count) >= settings['effective_max_parallel']:
             return None
         row = db.execute("SELECT id FROM jobs WHERE status='pending' AND delete_requested=0 AND pause_requested=0 ORDER BY queued_at,id LIMIT 1").fetchone()
         if row is None:
@@ -155,6 +160,38 @@ def parallel_enabled():
 def set_parallel(value):
     with connect() as db:
         db.execute("UPDATE settings SET value=? WHERE key='parallel_enabled'",('1' if value else '0',))
+
+
+def validate_parallel_limit(value):
+    if type(value) is not int or not MIN_PARALLEL <= value <= MAX_PARALLEL:
+        raise ValueError(f'Parallel limit must be an integer from {MIN_PARALLEL} to {MAX_PARALLEL}')
+    return value
+
+
+def parallel_settings(db=None):
+    if db is None:
+        with connect() as connection:
+            return parallel_settings(connection)
+    rows = dict(db.execute("SELECT key,value FROM settings WHERE key IN ('parallel_enabled','max_parallel')"))
+    limit = validate_parallel_limit(int(rows.get('max_parallel', DEFAULT_PARALLEL)))
+    enabled = rows.get('parallel_enabled', '1') == '1'
+    return dict(parallel_enabled=enabled, max_parallel=limit,
+                effective_max_parallel=limit if enabled else 1)
+
+
+def seed_parallel_limit(value):
+    """Startup flag supplies initial value only; live settings survive restarts."""
+    validate_parallel_limit(value)
+    with connect() as db:
+        db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES ('max_parallel',?)", (str(value),))
+
+
+def set_parallel_limit(value):
+    """Apply the new limit and enable parallel mode in one transaction."""
+    validate_parallel_limit(value)
+    with connect() as db:
+        db.execute("INSERT INTO settings(key,value) VALUES ('max_parallel',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(value),))
+        db.execute("UPDATE settings SET value='1' WHERE key='parallel_enabled'")
 
 
 def set_job_paused(job_id,value):
@@ -373,13 +410,14 @@ def execute(job, lock, stopping, config):
         print(f'Failed #{job_id}: {exc}',flush=True)
 
 
-DEFAULT_CONFIG=dict(max_parallel=4,cpu_target=92,min_ram_mb=1500,ram_target=88,
+DEFAULT_CONFIG=dict(max_parallel=DEFAULT_PARALLEL,cpu_target=92,min_ram_mb=1500,ram_target=88,
                     gpu_target=95,nvenc_target=90,vram_target=90,cooldown=10,sample_interval=2,stall_timeout=300,assembly_timeout=1800)
 
 
 def worker_config(args):
     cfg={key:getattr(args,key,value) for key,value in DEFAULT_CONFIG.items()}
-    if not 1<=cfg['max_parallel']<=32 or not 1<=cfg['min_ram_mb']<=1000000:
+    validate_parallel_limit(cfg['max_parallel'])
+    if not 1<=cfg['min_ram_mb']<=1000000:
         raise ValueError('Invalid parallel limit or RAM reserve')
     for key in ('cpu_target','ram_target','gpu_target','nvenc_target','vram_target'):
         if not math.isfinite(cfg[key]) or not 1<=cfg[key]<=100:
@@ -412,9 +450,11 @@ def worker(args):
             nonlocal stop
             stop=True
         original={sig:signal.signal(sig,shutdown) for sig in (signal.SIGTERM,signal.SIGINT)}
-        pool=concurrent.futures.ThreadPoolExecutor(max_workers=config['max_parallel'])
+        pool=concurrent.futures.ThreadPoolExecutor(max_workers=MAX_PARALLEL)
         active={}
         try:
+            seed_parallel_limit(config['max_parallel'])
+            config['max_parallel']=parallel_settings()['max_parallel']
             n=recover()
             if n:
                 print(f'Recovered {n} interrupted job(s)',flush=True)
@@ -437,7 +477,7 @@ def worker(args):
                 now=time.monotonic()
                 try:
                     is_paused=paused()
-                    effective_config=dict(config,max_parallel=config['max_parallel'] if parallel_enabled() else 1)
+                    effective_config=dict(config,max_parallel=parallel_settings()['effective_max_parallel'])
                     with connect() as db:
                         pending_count=db.execute("SELECT COUNT(*) FROM jobs WHERE status='pending'").fetchone()[0]
                         ready_count=db.execute("SELECT COUNT(*) FROM jobs WHERE status='pending' AND pause_requested=0").fetchone()[0]
@@ -461,7 +501,7 @@ def worker(args):
                     reason=launch_reason(sample,len(active),effective_config,is_paused,max(0,last_launch+config['cooldown']-now))
                     if not reason and ready_count:
                         try:
-                            job=claim()
+                            job=claim(len(active))
                         except sqlite3.Error as exc:
                             print(f'Claim failed: {exc}',flush=True)
                             job=None
@@ -611,11 +651,19 @@ def main():
                 print(f'Job #{a.id}: '+('pause requested' if value else 'resumed'))
         p.set_defaults(func=change)
     p=commands.add_parser('parallel',help='View or change parallel scheduling mode')
-    p.add_argument('mode',choices=('on','off','status'),nargs='?',default='status')
+    p.add_argument('mode',metavar='on|off|status|N',nargs='?',default='status',help='N = live limit (1–32); enables parallel processing')
     def parallel(a):
-        if a.mode!='status':
+        if a.mode in ('on','off'):
             set_parallel(a.mode=='on')
-        print('Parallel scheduling: '+('on' if parallel_enabled() else 'off (sequential)'))
+        elif a.mode!='status':
+            try:
+                limit=int(a.mode)
+            except ValueError:
+                raise ValueError('Use parallel on, off, status or an integer from 1 to 32')
+            set_parallel_limit(limit)
+        settings=parallel_settings()
+        print('Parallel scheduling: '+('on' if settings['parallel_enabled'] else 'off (sequential)'))
+        print(f"Configured limit: {settings['max_parallel']} | Effective limit: {settings['effective_max_parallel']}")
     p.set_defaults(func=parallel)
     p=commands.add_parser('delete');p.add_argument('id',type=int);p.set_defaults(func=lambda a: print(delete_job(a.id)))
     p=commands.add_parser('recover',help='Assemble a recoverable MP4 from finalized segments')

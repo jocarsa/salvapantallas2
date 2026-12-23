@@ -85,7 +85,7 @@ def create_app(allow_remote_control=False):
             queued = db.execute("SELECT COALESCE(SUM(duration),0) s FROM jobs WHERE status='pending'").fetchone()['s']
             worker = db.execute('SELECT * FROM worker WHERE id=1').fetchone()
             paused=db.execute("SELECT value FROM settings WHERE key='paused'").fetchone()['value']=='1'
-            parallel=db.execute("SELECT value FROM settings WHERE key='parallel_enabled'").fetchone()[0]=='1'
+            parallel=rq.parallel_settings(db)
             live=[dict(r) for r in db.execute("SELECT * FROM jobs WHERE status='rendering' AND delete_requested=0")]
             pending=[dict(r) for r in db.execute("SELECT * FROM jobs WHERE status='pending'")]
             history=[dict(r) for r in db.execute("SELECT * FROM jobs WHERE status='completed' ORDER BY finished_at DESC LIMIT 20")]
@@ -98,7 +98,7 @@ def create_app(allow_remote_control=False):
         estimate=rq.estimate_queue(live,pending,history,worker_info['online'],paused)
         return jsonify(jobs=[public_job(r) for r in rows],counts=summary,worker=worker_info,queued_seconds=queued,
                        total=sum(summary.values()),server_time=time.time(),paused=paused,telemetry=samples,
-                       eta=estimate,parallel_enabled=parallel,paused_jobs=sum(bool(j['pause_requested']) for j in live+pending),
+                       eta=estimate,**parallel,paused_jobs=sum(bool(j['pause_requested']) for j in live+pending),
                        aggregate_fps=round(sum(j['capture_fps'] for j in live if not j['pause_requested']),1))
 
     @app.post('/api/scheduling')
@@ -116,6 +116,17 @@ def create_app(allow_remote_control=False):
             return jsonify(error='Expected an enabled boolean'),400
         rq.set_parallel(body['enabled'])
         return jsonify(enabled=body['enabled'])
+
+    @app.post('/api/parallel-limit')
+    def parallel_limit():
+        body=request.get_json(silent=True)
+        if not isinstance(body,dict):
+            return jsonify(error='Expected a max_parallel integer'),400
+        try:
+            rq.set_parallel_limit(body.get('max_parallel'))
+        except ValueError as exc:
+            return jsonify(error=str(exc)),400
+        return jsonify(**rq.parallel_settings())
 
     @app.post('/api/jobs/<int:job_id>/pause')
     def pause_job(job_id):

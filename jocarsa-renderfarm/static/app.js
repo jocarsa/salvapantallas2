@@ -1,6 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 let data = null, filter = 'all', selected = null, renderedVideo = null, pollInFlight = false, logRequest = 0;
+let limitDirty=false;
 let mutating=false, actionMessageTimer=null, modalJob=null;
 const token=document.querySelector('meta[name="renderfarm-token"]').content;
 const canControl=document.querySelector('meta[name="renderfarm-control"]').content==='yes';
@@ -84,6 +85,10 @@ function active() {
   scheduling.textContent=data.paused?'Resume scheduling':'Pause scheduling';
   const parallel=$('parallel');parallel.disabled=!canControl||mutating;parallel.textContent=data.parallel_enabled?'Parallel: ON':'Parallel: OFF';parallel.setAttribute('aria-pressed',String(data.parallel_enabled));
   parallel.title=canControl?(data.parallel_enabled?'Switch to sequential processing':'Enable adaptive parallel processing'):readOnlyTip;
+  const limit=$('parallel-limit');
+  if(!limitDirty)limit.value=data.max_parallel;
+  limit.disabled=!canControl||mutating;
+  $('apply-limit').disabled=!canControl||mutating;
   $('active-empty').hidden=jobs.length>0;
   text('active-empty',data.paused?'Scheduling is paused. Resume to start queued jobs.':w.online?'Waiting for pending jobs and hardware headroom.':'Start the scheduler with ./renderfarm.sh start.');
   text('active-count',`(${jobs.length})`);
@@ -141,7 +146,7 @@ function hardware(){
   }
   text('scheduler-reason',data.paused?'Scheduling paused · active jobs continue':fresh?sample.reason:data.worker.online?'Waiting for fresh resource samples':'Scheduler offline · history retained');
   const current=data.counts.rendering;
-  text('scheduler-limit',data.parallel_enabled?(sample?`${current} / ${sample.config.max_parallel} parallel · CPU target ${sample.config.cpu_target}%`:'Adaptive parallel'):(current>1?'Sequential · draining existing jobs':`${current} / 1 · Sequential`));
+  text('scheduler-limit',`${current} / ${data.effective_max_parallel} · ${data.parallel_enabled?'Parallel':'Sequential'}${current>data.effective_max_parallel?' · draining existing jobs':''}${sample?' · CPU target '+sample.config.cpu_target+'%':''}`);
   text('cpu-detail',sample?`Avg ${Math.round(sample.cpu_avg)}% · target ${sample.config.cpu_target}%`:'Target —');
   text('ram-detail',sample?`${(sample.ram_available_mb/1024).toFixed(1)} GB free`:'Available —');
   text('gpu-detail',sample?.gpus?.length?sample.gpus.map(g=>g.name).join(', '):'Not reported');
@@ -269,7 +274,17 @@ $('modal-pause').onclick=()=>{if(modalJob!==null)toggleJob(modalJob);};
 $('parallel').onclick=async()=>{
   if(!data)return;
   const result=await mutate('/api/parallel','POST',{enabled:!data.parallel_enabled});
-  if(result){data.parallel_enabled=result.enabled;active();hardware();notify(result.enabled?'Adaptive parallel processing enabled.':'Sequential mode enabled. Existing jobs will finish; new jobs run one at a time.');refresh();}
+  if(result){data.parallel_enabled=result.enabled;data.effective_max_parallel=result.enabled?data.max_parallel:1;active();hardware();notify(result.enabled?'Adaptive parallel processing enabled.':'Sequential mode enabled. Existing jobs will finish; new jobs run one at a time.');refresh();}
+};
+$('parallel-limit').oninput=()=>{limitDirty=true;};
+$('parallel-limit').onkeydown=e=>{if(e.key==='Escape'){limitDirty=false;if(data)active();}};
+$('parallel-limit-form').onsubmit=async e=>{
+  e.preventDefault();
+  const limit=$('parallel-limit').valueAsNumber;
+  if(!Number.isInteger(limit)||limit<1||limit>32){notify('Enter a whole number from 1 to 32.',true);return;}
+  if(!data)return;
+  const result=await mutate('/api/parallel-limit','POST',{max_parallel:limit});
+  if(result){Object.assign(data,result);limitDirty=false;active();hardware();notify('Parallel limit updated. Existing jobs continue normally.');refresh();}
 };
 document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>setFilter(b.dataset.filter));
 $('search').oninput=drawTable;
