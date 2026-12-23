@@ -68,7 +68,7 @@ The bundled launcher starts and stops both processes, uses `.venv` automatically
 chmod +x renderfarm.sh
 ./renderfarm.sh start
 ./renderfarm.sh status
-./renderfarm.sh add examples/animation.html 1920 1080 60 --no-sandbox
+./renderfarm.sh add examples/animation.html 1920 1080 60 30 --no-sandbox
 ./renderfarm.sh stop
 ```
 
@@ -104,7 +104,7 @@ python render_queue.py add https://jocarsa.com 1920 1080 30 --mode realtime
 Your known Chromium workaround for trusted, self-contained local HTML is still supported:
 
 ```bash
-python render_queue.py add examples/animation.html 1920 1080 60 --no-sandbox
+python render_queue.py add examples/animation.html 1920 1080 60 30 --no-sandbox
 ```
 
 Keep sandboxing enabled for external/untrusted pages; never globally disable AppArmor or run unsandboxed Chromium as a privileged user. If needed, use `--chromium /opt/google/chrome/chrome` with a supported sandbox configuration.
@@ -354,3 +354,7 @@ The launcher now supervises both Python services and restarts unexpected exits a
 - `./renderfarm.sh hard-reset [worker options]`: force-stop launcher-managed processes and restart, preserving data. Interrupted jobs follow the existing startup recovery logic.
 - `./renderfarm.sh clean --yes [worker options]`: permanently delete all queue data, completed videos, checkpoints and logs, then restart. Only the default, non-symlink project data directory is accepted. Source files and virtual environment are retained.
 - These commands target launcher-managed processes on Linux, not independently configured systemd services. Stop any external service first. Supply worker options again if needed.
+
+### Output FPS per job
+
+`./renderfarm.sh add examples/animation.html 1920 1080 60 25` submits 60 seconds at 25 FPS. The optional fifth positional argument accepts integers from 1 to 120; omission defaults to 30. `--fps 25` remains supported. Conflicting values are rejected.

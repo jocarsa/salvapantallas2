@@ -47,7 +47,8 @@ def add_render_args(parser):
     parser.add_argument('width', type=int)
     parser.add_argument('height', type=int)
     parser.add_argument('duration', type=float, help='Video duration in seconds')
-    parser.add_argument('--fps', type=int, default=30)
+    parser.add_argument('fps_positional', metavar='FPS', type=int, nargs='?', help='Output frames per second (default: 30)')
+    parser.add_argument('--fps', type=int, default=None, help='Output FPS (alternative to positional FPS)')
     parser.add_argument('--mode', choices=['fast', 'realtime'], default='fast')
     parser.add_argument('--encoder', choices=['auto', 'gpu', 'cpu'], default='auto')
     parser.add_argument('--quality', type=int, default=18, help='CRF/CQ (lower = higher quality)')
@@ -62,6 +63,10 @@ def add_render_args(parser):
 
 
 def validate(args):
+    positional = getattr(args, 'fps_positional', None)
+    if positional is not None and args.fps is not None and positional != args.fps:
+        raise ValueError('Conflicting positional FPS and --fps values')
+    args.fps = args.fps if args.fps is not None else (positional if positional is not None else 30)
     if not 1 <= args.width <= 8192 or not 1 <= args.height <= 8192:
         raise ValueError('Width and height must be between 1 and 8192')
     if not math.isfinite(args.duration) or not 0 < args.duration <= 86400:

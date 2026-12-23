@@ -22,13 +22,13 @@ Usage:
   ./renderfarm.sh clean --yes [worker opts] Delete ALL data and restart
   ./renderfarm.sh status                  Show process status
   ./renderfarm.sh logs                    Follow both service logs
-  ./renderfarm.sh add SOURCE W H SECONDS [options]
+  ./renderfarm.sh add SOURCE W H SECONDS [FPS] [options]
   ./renderfarm.sh list | stats | show ID | pause [ID] | resume [ID] | parallel [on|off|status]
   ./renderfarm.sh cancel ID | retry ID | delete ID | recover ID | log ID
 
 Examples:
   ./renderfarm.sh start --max-parallel 4 --cpu-target 95
-  ./renderfarm.sh add examples/animation.html 1920 1080 60 --no-sandbox
+  ./renderfarm.sh add examples/animation.html 1920 1080 60 30 --no-sandbox
 
 Optional environment variables: RENDERFARM_DATA, RENDERFARM_PORT (default 5001).
 The dashboard binds to 127.0.0.1. No virtualenv activation is necessary.
@@ -179,7 +179,7 @@ PY
             sleep 0.5
             if live_pid worker >/dev/null && live_pid dashboard >/dev/null; then
                 printf '\nRenderfarm is running.\nDashboard: http://127.0.0.1:%s\nLogs: %s\n' "$PORT" "$RUN"
-                printf 'Submit jobs in this same terminal: ./renderfarm.sh add SOURCE WIDTH HEIGHT SECONDS\n'
+                printf 'Submit jobs in this same terminal: ./renderfarm.sh add SOURCE WIDTH HEIGHT SECONDS [FPS]\n'
                 return 0
             fi
             break
