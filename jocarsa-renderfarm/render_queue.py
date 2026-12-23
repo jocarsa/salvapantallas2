@@ -195,7 +195,7 @@ def recover_attempt(job, attempt=None):
         return None
     target=folder/'recovered.mp4'
     with (folder/'recovery.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if target.is_file():
             _,duration=probe(target)
         else:
@@ -292,7 +292,7 @@ def stop_process(process):
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        process.wait()
+        process.wait(timeout=10)
     except ProcessLookupError:
         pass
 
@@ -326,6 +326,8 @@ def execute(job, lock, stopping, config):
             process=subprocess.Popen(command,cwd=folder,stdout=log,stderr=subprocess.STDOUT,
                                      start_new_session=True,pass_fds=(lock.fileno(),))
             last_summary=None
+            last_activity=time.monotonic()
+            last_signature=None
             while process.poll() is None:
                 row=get_job(job_id)
                 deleting=not row or row['delete_requested']
@@ -342,10 +344,17 @@ def execute(job, lock, stopping, config):
                     pause_path.unlink(missing_ok=True)
                 p=sync_progress(job_id,progress_path)
                 if p:
+                    signature=tuple(p.get(k) for k in ('stage','frames','checkpoint_frames','bytes'))
+                    if signature!=last_signature or (p['stage']=='paused' and row['pause_requested']):
+                        last_activity=time.monotonic()
+                        last_signature=signature
                     summary=(p['stage'],int(p['progress']))
                     if summary!=last_summary:
                         print(f'#{job_id}: {p["stage"]} {p["progress"]:6.2f}% | {p["capture_fps"]:.1f} fps',flush=True)
                         last_summary=summary
+                limit=config.get('assembly_timeout',1800) if p and p['stage']=='assembling' else config.get('stall_timeout',300)
+                if time.monotonic()-last_activity>limit:
+                    raise RuntimeError(f'Renderer stalled: no progress for {limit:g} seconds')
                 time.sleep(POLL)
             result=sync_progress(job_id,progress_path)
         if process.returncode!=0:
@@ -365,7 +374,7 @@ def execute(job, lock, stopping, config):
 
 
 DEFAULT_CONFIG=dict(max_parallel=4,cpu_target=92,min_ram_mb=1500,ram_target=88,
-                    gpu_target=95,nvenc_target=90,vram_target=90,cooldown=10,sample_interval=2)
+                    gpu_target=95,nvenc_target=90,vram_target=90,cooldown=10,sample_interval=2,stall_timeout=300,assembly_timeout=1800)
 
 
 def worker_config(args):
@@ -377,6 +386,8 @@ def worker_config(args):
             raise ValueError(f'Invalid {key}')
     if not math.isfinite(cfg['cooldown']) or not 0<=cfg['cooldown']<=600 or not .1<=cfg['sample_interval']<=60:
         raise ValueError('Invalid cooldown or sampling interval')
+    if any(not math.isfinite(cfg[k]) or cfg[k]<=0 for k in ('stall_timeout','assembly_timeout')):
+        raise ValueError('Invalid watchdog timeout')
     return cfg
 
 
@@ -419,23 +430,41 @@ def worker(args):
                             future.result()
                         except Exception as exc:
                             print(f'Unexpected supervisor error #{job_id}: {exc}',flush=True)
+                        row=get_job(job_id)
+                        if row and row['status']=='rendering':
+                            finish(job_id,'failed','Supervisor exited without recording a result')
                         del active[job_id]
                 now=time.monotonic()
-                is_paused=paused()
-                effective_config=dict(config,max_parallel=config['max_parallel'] if parallel_enabled() else 1)
-                with connect() as db:
-                    pending_count=db.execute("SELECT COUNT(*) FROM jobs WHERE status='pending'").fetchone()[0]
-                    ready_count=db.execute("SELECT COUNT(*) FROM jobs WHERE status='pending' AND pause_requested=0").fetchone()[0]
-                heartbeat('paused' if is_paused else ('rendering' if active else 'idle'),next(iter(active),None))
-                if args.once and not active and not pending_count:
+                try:
+                    is_paused=paused()
+                    effective_config=dict(config,max_parallel=config['max_parallel'] if parallel_enabled() else 1)
+                    with connect() as db:
+                        pending_count=db.execute("SELECT COUNT(*) FROM jobs WHERE status='pending'").fetchone()[0]
+                        ready_count=db.execute("SELECT COUNT(*) FROM jobs WHERE status='pending' AND pause_requested=0").fetchone()[0]
+                    heartbeat('paused' if is_paused else ('rendering' if active else 'idle'),next(iter(active),None))
+                except sqlite3.Error as exc:
+                    print(f'Database temporarily unavailable: {exc}',flush=True)
+                    time.sleep(POLL)
+                    continue
+                if args.once and not active and (not ready_count or is_paused):
                     break
                 if now>=next_sample:
-                    sample=sampler.sample()
+                    try:
+                        sample=sampler.sample()
+                    except Exception as exc:
+                        print(f'Hardware sampling failed: {exc}',flush=True)
+                        next_sample=now+config['sample_interval']
+                        time.sleep(POLL)
+                        continue
                     now=time.monotonic()
                     next_sample=now+config['sample_interval']
                     reason=launch_reason(sample,len(active),effective_config,is_paused,max(0,last_launch+config['cooldown']-now))
                     if not reason and ready_count:
-                        job=claim()
+                        try:
+                            job=claim()
+                        except sqlite3.Error as exc:
+                            print(f'Claim failed: {exc}',flush=True)
+                            job=None
                         if job:
                             active[job['id']]=pool.submit(execute,job,lock,lambda:stop,effective_config)
                             last_launch=now
@@ -448,12 +477,18 @@ def worker(args):
                     if reason!=last_reason:
                         print(f'Scheduler: {reason}',flush=True)
                         last_reason=reason
-                    save_telemetry(sample,effective_config,len(active),reason)
+                    try:
+                        save_telemetry(sample,effective_config,len(active),reason)
+                    except sqlite3.Error as exc:
+                        print(f'Telemetry unavailable: {exc}',flush=True)
                 time.sleep(min(POLL,config['sample_interval']))
         finally:
             stop=True
             pool.shutdown(wait=True)
-            heartbeat('offline')
+            try:
+                heartbeat('offline')
+            except sqlite3.Error:
+                pass
             for sig,handler in original.items():
                 signal.signal(sig,handler)
             print('Scheduler stopped.',flush=True)

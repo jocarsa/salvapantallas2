@@ -344,3 +344,13 @@ nvidia-smi dmon -s u
 ```
 
 V4 dashboard verification used a seeded queue with 64 jobs and four sample active frames. Chromium viewport tests at 1920×1080, 1920×945 and 1366×768 confirmed zero page-level horizontal/vertical overflow; the four previews also fit without scrolling at the two 1920-wide sizes. The 390×844 mobile layout was checked for horizontal overflow. Browser tests exercised the Flask scheduler toggle, parallel toggle, pending hold/resume, live job pause/resume, modal, inspector and deletion. This UI test uses simulated render state; the v3 renderer and its cooperative checkpoint implementation are unchanged.
+
+## Reliability update
+
+The launcher now supervises both Python services and restarts unexpected exits after five seconds. Stop with the launcher before replacing source files. The existing data directory and database are unchanged. The worker detects stalled renderers (300 seconds without stage/frame/checkpoint/byte progress by default; 1800 seconds for assembly), terminates them and attempts checkpoint recovery. Stalled jobs are marked failed, not retried indefinitely; use `retry ID` to retry. Intentional pauses are exempt. Configure with `--stall-timeout 600 --assembly-timeout 3600`. CPU admission thresholds apply to additional concurrent jobs; RAM protection remains active even for the first job. Checkpoint concatenation has a fixed 1800-second timeout. The renderer monitors its parent and kills its process group if the worker disappears. Use either systemd or the shell launcher, not both. The shell launcher restarts exited services, but does not detect every possible live scheduler deadlock or uninterruptible kernel I/O.
+
+### Emergency reset commands
+
+- `./renderfarm.sh hard-reset [worker options]`: force-stop launcher-managed processes and restart, preserving data. Interrupted jobs follow the existing startup recovery logic.
+- `./renderfarm.sh clean --yes [worker options]`: permanently delete all queue data, completed videos, checkpoints and logs, then restart. Only the default, non-symlink project data directory is accepted. Source files and virtual environment are retained.
+- These commands target launcher-managed processes on Linux, not independently configured systemd services. Stop any external service first. Supply worker options again if needed.

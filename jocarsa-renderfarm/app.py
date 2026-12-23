@@ -93,7 +93,7 @@ def create_app(allow_remote_control=False):
             rows = db.execute('''SELECT * FROM jobs ORDER BY CASE status WHEN 'rendering' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
                 CASE WHEN status IN ('rendering','pending') THEN queued_at ELSE -COALESCE(finished_at,created_at) END, id LIMIT 1000''').fetchall()
         worker_info = dict(worker) if worker else {'state':'offline','pid':None,'heartbeat':None,'job_id':None}
-        worker_info['online'] = worker_info['state'] != 'offline' and worker_info['heartbeat'] is not None and time.time()-worker_info['heartbeat'] < 8
+        worker_info['online'] = worker_info['state'] != 'offline' and worker_info['heartbeat'] is not None and time.time()-worker_info['heartbeat'] < 30
         if not worker_info['online']: worker_info['state']='offline'
         estimate=rq.estimate_queue(live,pending,history,worker_info['online'],paused)
         return jsonify(jobs=[public_job(r) for r in rows],counts=summary,worker=worker_info,queued_seconds=queued,

@@ -5,6 +5,7 @@ import io
 import json
 import math
 import os
+import signal
 import queue
 import re
 import shutil
@@ -144,6 +145,13 @@ def render(args):
     preview_file = Path(args.preview_file).resolve() if getattr(args, 'preview_file', None) else None
     pause_file = Path(args.pause_file).resolve() if getattr(args,'pause_file',None) else None
     supervisor_pid = getattr(args,'supervisor_pid',None)
+    if supervisor_pid is not None:
+        def watch_parent():
+            while True:
+                if os.getppid()!=supervisor_pid:
+                    os.killpg(os.getpgrp(), signal.SIGKILL)
+                time.sleep(1)
+        threading.Thread(target=watch_parent,daemon=True).start()
     pause_marker = object()
     pause_drained = threading.Event()
     paused_at = None

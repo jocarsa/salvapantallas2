@@ -79,7 +79,7 @@ def launch_reason(sample, active, config, paused=False, cooldown_left=0):
         return 'Parallel job limit reached'
     if sample['ram_available_mb']<config['min_ram_mb'] or sample['ram']>=config['ram_target']:
         return 'Waiting for RAM headroom'
-    if sample['cpu_avg']>=config['cpu_target']:
+    if active and sample['cpu_avg']>=config['cpu_target']:
         return 'CPU near target'
     # GPU utilization and NVENC may not be reported; unknown is not a zero.
     if active:

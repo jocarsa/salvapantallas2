@@ -18,6 +18,8 @@ Usage:
   ./renderfarm.sh start [worker options]  Start in background
   ./renderfarm.sh stop                    Gracefully stop both
   ./renderfarm.sh restart [worker opts]    Stop, then start
+  ./renderfarm.sh hard-reset [worker opts] Force-stop and restart, retaining data
+  ./renderfarm.sh clean --yes [worker opts] Delete ALL data and restart
   ./renderfarm.sh status                  Show process status
   ./renderfarm.sh logs                    Follow both service logs
   ./renderfarm.sh add SOURCE W H SECONDS [options]
@@ -80,7 +82,8 @@ start_service() {
     # Run inside the project, even when the launcher is invoked by absolute path.
     (
         cd -- "$BASE"
-        exec nohup "$PYTHON" -u "$@" </dev/null >>"$RUN/$name.log" 2>&1 9>&-
+        export RENDERFARM_MANAGED=1
+        exec nohup "$PYTHON" -u "$BASE/supervise.py" "$@" </dev/null >>"$RUN/$name.log" 2>&1 9>&-
     ) &
     pid=$!
     stamp="$(process_start "$pid")" || {
@@ -206,6 +209,39 @@ do_stop() {
     return "$result"
 }
 
+do_hard_stop() {
+    require_python
+    "$PYTHON" "$BASE/hard_stop.py" "$DATA"
+    # Never remove a lock held by a surviving renderer or external worker.
+    if [[ -e "$DATA/worker.lock" ]]; then
+        flock -n "$DATA/worker.lock" true || {
+            echo 'Worker lock is still held; refusing to continue.' >&2
+            return 1
+        }
+    fi
+    rm -f -- "$RUN/worker.pid" "$RUN/dashboard.pid" "$RUN/dashboard.port"
+}
+
+do_clean() {
+    if [[ "${1:-}" != --yes ]]; then
+        echo 'WARNING: deletes ALL jobs, completed videos, temporary files and logs.' >&2
+        echo 'Run ./renderfarm.sh clean --yes to confirm.' >&2
+        return 2
+    fi
+    shift
+    # Only permit recursive deletion of the dedicated default data directory.
+    if [[ "$DATA" != "$BASE/data" || -L "$BASE/data" || -L "$RUN" ]]; then
+        echo 'Clean refused: use a real, default project data directory.' >&2
+        return 1
+    fi
+    do_hard_stop || return 1
+    # Retain the launcher lock inode while this command owns it.
+    find "$DATA" -mindepth 1 -maxdepth 1 ! -name launcher -exec rm -rf -- {} + || return 1
+    find "$RUN" -mindepth 1 -maxdepth 1 ! -name launch.lock -exec rm -rf -- {} + || return 1
+    echo 'All queue data and videos deleted.'
+    do_start "$@"
+}
+
 do_status() {
     local name pid port
     for name in worker dashboard; do
@@ -227,7 +263,7 @@ if (($#)); then shift; fi
 case "$command" in
     help|-h|--help)
         usage ;;
-    start|stop|restart|status)
+    start|stop|restart|hard-reset|clean|status)
         mkdir -p -- "$RUN"
         # Serialize starts/stops to avoid duplicate processes.
         exec 9>"$RUN/launch.lock"
@@ -236,6 +272,8 @@ case "$command" in
             start) do_start "$@" ;;
             stop) do_stop ;;
             restart) do_stop && do_start "$@" ;;
+            hard-reset) do_hard_stop && do_start "$@" ;;
+            clean) do_clean "$@" ;;
             status) do_status ;;
         esac ;;
     logs)

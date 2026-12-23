@@ -73,7 +73,7 @@ def join_segments(folder, target, expected_frames=None):
         with os.fdopen(fd,'w',encoding='utf-8') as f:
             f.writelines(f"file '{p.name}'\n" for p in segments)
         subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','concat','-safe','1',
-                        '-i',list_name,'-c','copy','-movflags','+faststart',str(temp)],check=True)
+                        '-i',list_name,'-c','copy','-movflags','+faststart',str(temp)],check=True,timeout=1800)
         frames, duration = probe(temp)
         if duration <= 0 or (expected_frames is not None and frames != expected_frames):
             raise RuntimeError(f'MP4 validation failed: {frames} frames, {duration}s (expected {expected_frames})')
