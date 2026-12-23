@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from canvas_capture import FrameCapture
 from checkpoints import atomic_bytes, durable_rename, fsync_dir, join_segments
 
 
@@ -52,13 +53,14 @@ def add_render_args(parser):
     parser.add_argument('--mode', choices=['fast', 'realtime'], default='fast')
     parser.add_argument('--encoder', choices=['auto', 'gpu', 'cpu'], default='auto')
     parser.add_argument('--quality', type=int, default=18, help='CRF/CQ (lower = higher quality)')
-    parser.add_argument('--jpeg-quality', type=int, default=92)
+    parser.add_argument('--jpeg-quality', type=int, default=85)
+    parser.add_argument('--capture', choices=['auto','canvas','screenshot'], default='auto', help='Auto: safe direct 2D canvas capture, with screenshot fallback')
     parser.add_argument('--threads', type=int, default=0, help='CPU encoder threads (0 = automatic)')
-    parser.add_argument('--buffer', type=int, default=8, help='Maximum queued JPEG frames')
+    parser.add_argument('--buffer', type=int, default=16, help='Maximum queued JPEG frames')
     parser.add_argument('--settle', type=float, default=0, help='Seconds to advance/wait after navigation')
     parser.add_argument('--chromium', help='Optional path to a system Chromium executable')
-    parser.add_argument('--checkpoint-seconds', type=float, default=10, help='Close and fsync a video segment after this many seconds of video')
-    parser.add_argument('--preview-interval', type=float, default=1, help='Live JPEG refresh interval in wall seconds (0 disables)')
+    parser.add_argument('--checkpoint-seconds', type=float, default=30, help='Close and fsync a video segment after this many seconds of video')
+    parser.add_argument('--preview-interval', type=float, default=5, help='Live JPEG refresh interval in wall seconds (0 disables)')
     parser.add_argument('--no-sandbox', action='store_true', help='Disable Chromium sandbox (trusted content only)')
 
 
@@ -173,6 +175,8 @@ def render(args):
     process = None
     writer = None
     active_part = None
+    capture = None
+    profile = dict(clock=0.0, capture=0.0, preview=0.0, enqueue=0.0)
 
     def report(stage, force=False, error=None):
         nonlocal last_update
@@ -192,7 +196,8 @@ def render(args):
                     progress=round(100*count/total,2),capture_fps=round(rate,2),
                     speed=round(rate/args.fps,2),eta=round((total-count)/rate,1) if rate else None,
                     bytes=size,elapsed=round(elapsed,2),encoder=encoder,sent_frames=sent,
-                    checkpoint_frames=committed,output_file=str(final) if stage=='completed' else None,error=error)
+                    checkpoint_frames=committed,capture_method=capture.actual if capture else None,
+                    profile_ms_per_frame={k:round(v*1000/max(1,count),2) for k,v in profile.items()},output_file=str(final) if stage=='completed' else None,error=error)
         write_json(progress_file,data,durable=stage=='completed')
         if force or stage=='rendering':
             print(f"{stage.upper():12} {count}/{total} | {data['progress']:6.2f}% | "
@@ -225,11 +230,11 @@ def render(args):
             segment_no += 1
             active_part = chunks/f'segment_{segment_no:08d}.part.mp4'
             command = ['ffmpeg','-hide_banner','-loglevel','error','-n',
-                       '-f','image2pipe','-framerate',str(args.fps),'-vcodec','mjpeg',
+                       '-threads','2','-f','image2pipe','-framerate',str(args.fps),'-vcodec','mjpeg',
                        '-probesize','32','-analyzeduration','0','-i','pipe:0',
-                       '-an','-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-pix_fmt','yuv420p',
+                       '-an','-filter_threads','1','-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-pix_fmt','yuv420p',
                        *encoder_options(encoder,args),'-g',str(args.fps),
-                       '-movflags','+faststart','-flush_packets','1',str(active_part)]
+                       str(active_part)]
             process = subprocess.Popen(command,stdin=subprocess.PIPE)
 
         def close_chunk():
@@ -325,6 +330,8 @@ def render(args):
             try:
                 context=browser.new_context(viewport={'width':args.width,'height':args.height},device_scale_factor=1)
                 page=context.new_page()
+                capture=FrameCapture(page,args)
+                capture.install()
                 if args.mode=='fast':
                     now=datetime.now(timezone.utc)
                     page.clock.install(time=now)
@@ -346,12 +353,16 @@ def render(args):
                     if stop.is_set():
                         raise RuntimeError('; '.join(errors))
                     wait_if_paused(last_captured)
+                    tick=time.perf_counter()
                     if args.mode=='fast':
                         ms=round(index*1000/args.fps)
                         if ms>previous_ms:
                             page.clock.run_for(ms-previous_ms)
                         previous_ms=ms
-                        frame=page.screenshot(type='jpeg',quality=args.jpeg_quality,timeout=30000)
+                        profile['clock']+=time.perf_counter()-tick
+                        tick=time.perf_counter()
+                        frame=capture.capture()
+                        profile['capture']+=time.perf_counter()-tick
                     else:
                         delay=start+index/args.fps-time.monotonic()
                         if delay>0:
@@ -359,11 +370,17 @@ def render(args):
                         if last_frame is not None and time.monotonic()>=start+(index+1)/args.fps:
                             frame=last_frame
                         else:
-                            frame=page.screenshot(type='jpeg',quality=args.jpeg_quality,timeout=30000)
+                            tick=time.perf_counter()
+                            frame=capture.capture()
+                            profile['capture']+=time.perf_counter()-tick
                             last_frame=frame
                     last_captured=frame
+                    tick=time.perf_counter()
                     update_preview(frame)
+                    profile['preview']+=time.perf_counter()-tick
+                    tick=time.perf_counter()
                     enqueue(frame)
+                    profile['enqueue']+=time.perf_counter()-tick
                     count+=1
                     report('rendering')
                 report('finalizing',True)
@@ -381,6 +398,7 @@ def render(args):
         report('assembling',True)
         join_segments(chunks,final,expected_frames=total)
         report('completed',True)
+        print('Performance (ms/frame): '+', '.join(f'{k}={v*1000/max(1,count):.2f}' for k,v in profile.items()),flush=True)
         # Keep the chunks until the final MP4 AND completion report are durable.
         try:
             shutil.rmtree(chunks)

@@ -146,7 +146,7 @@ function hardware(){
   }
   text('scheduler-reason',data.paused?'Scheduling paused · active jobs continue':fresh?sample.reason:data.worker.online?'Waiting for fresh resource samples':'Scheduler offline · history retained');
   const current=data.counts.rendering;
-  text('scheduler-limit',`${current} / ${data.effective_max_parallel} · ${data.parallel_enabled?'Parallel':'Sequential'}${current>data.effective_max_parallel?' · draining existing jobs':''}${sample?' · CPU target '+sample.config.cpu_target+'%':''}`);
+  text('scheduler-limit',`${current} / ${data.effective_max_parallel} · ${data.parallel_enabled?'Parallel':'Sequential'}${current>data.effective_max_parallel?' · draining existing jobs':''}${fresh&&sample.tuned_limit!=null&&sample.tuned_limit<data.effective_max_parallel?' · tuned to '+sample.tuned_limit:''}${sample?' · CPU target '+sample.config.cpu_target+'%':''}`);
   text('cpu-detail',sample?`Avg ${Math.round(sample.cpu_avg)}% · target ${sample.config.cpu_target}%`:'Target —');
   text('ram-detail',sample?`${(sample.ram_available_mb/1024).toFixed(1)} GB free`:'Available —');
   text('gpu-detail',sample?.gpus?.length?sample.gpus.map(g=>g.name).join(', '):'Not reported');

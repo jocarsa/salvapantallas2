@@ -122,7 +122,7 @@ By default the worker samples overall machine resources every two seconds, admit
 | `--gpu-target` | 95 | GPU utilization cutoff (%) |
 | `--nvenc-target` | 90 | Video encoder utilization cutoff (%) |
 | `--vram-target` | 90 | GPU memory utilization cutoff (%) |
-| `--cooldown` | 10 | Seconds to let a new job stabilize |
+| `--cooldown` | 8 | Seconds to let a new job stabilize |
 | `--sample-interval` | 2 | Resource sampling interval, wall-clock seconds |
 
 Example: a more aggressive scheduler for a dedicated rendering machine:
@@ -216,12 +216,12 @@ Source can be an absolute or relative HTML path, file URI or HTTP(S) URL. Durati
 | `--mode` | fast | Virtual-clock fast mode or realtime |
 | `--encoder` | auto | auto, gpu or cpu |
 | `--quality` | 18 | H.264 CQ/CRF; lower means higher quality |
-| `--jpeg-quality` | 92 | Screenshot JPEG quality |
+| `--jpeg-quality` | 85 | Screenshot JPEG quality |
 | `--threads` | 0 | CPU encoder threads; automatic when 0 |
-| `--buffer` | 8 | Maximum buffered JPEG frames per job |
+| `--buffer` | 16 | Maximum buffered JPEG frames per job |
 | `--settle` | 0 | Additional virtual/real seconds after navigation |
-| `--checkpoint-seconds` | 10 | Segment length in video seconds (1–600) |
-| `--preview-interval` | 1 | Live JPEG interval in wall seconds; 0 disables |
+| `--checkpoint-seconds` | 30 | Segment length in video seconds (1–600) |
+| `--preview-interval` | 5 | Live JPEG interval in wall seconds; 0 disables |
 | `--chromium` | bundled | Optional system executable |
 | `--no-sandbox` | off | Disable browser sandbox, trusted isolated content only |
 
@@ -382,3 +382,54 @@ after a supervisor restart. To change it thereafter, use `parallel N`.
 A full `clean --yes` resets the limit. Individual FFmpeg thread counts on
 already-running jobs do not change; automatic thread allocation for new
 jobs uses the current effective concurrency limit.
+
+
+## Performance update (enabled by default)
+
+Submit exactly as before:
+
+```bash
+./renderfarm.sh add animation.html 1920 1080 60 30
+```
+
+New jobs automatically use auto capture, JPEG quality 85, 16 buffered frames,
+5-second live preview updates, 30-video-second durable checkpoints and
+automatic NVENC/CPU selection. Existing queued jobs keep their saved quality,
+buffer, preview and checkpoint settings, but use auto capture if the option
+is absent. The final encoding CRF/CQ is unchanged. Intermediate JPEG quality
+is lower, so very fine textures can show extra compression artifacts, and an
+interruption can lose up to a longer unfinished checkpoint.
+
+- `--capture auto` (default): checks a simple full-viewport 2D canvas for
+  compatible styling, compares the first four frames to the composited
+  screenshot, tests which method is faster, and periodically validates the
+  chosen fast path. Falls back to screenshots on differences, overlays,
+  unsupported content or extraction errors. Complex CSS, WebGL and multi-canvas
+  pages deliberately use screenshots. This is a conservative heuristic, not
+  a mathematical guarantee of pixel identity; use screenshot mode for strict
+  compositor fidelity.
+- `--capture screenshot`: always use the full browser viewport.
+- `--capture canvas`: requests direct 2D canvas capture without compositing
+  comparisons; falls back if extraction is not possible. It may omit overlays.
+- Every job's log and attempt progress.json report capture method and average
+  time per output frame spent advancing the clock, capturing, updating preview
+  and waiting to enqueue. These figures are not independent GPU timings.
+- FFmpeg uses bounded input decoding/filter threads, buffered segment writes
+  and avoids faststart relocation on intermediate files. Final MP4s retain
+  faststart and validation; closed checkpoints still use durable rename.
+
+The scheduler automatically compares resolution-weighted frame deltas for
+stable rendering cohorts. When adding a job causes a sustained degradation
+of more than 12%, it temporarily reduces the admission ceiling for 90 seconds,
+allowing current jobs to drain naturally, then tries again. It never interrupts
+active jobs, never raises your configured parallel limit and retains the CPU,
+RAM, GPU and NVENC safeguards. Short or heterogeneous jobs may not produce
+a useful comparison; the existing resource-based policy still applies.
+The dashboard shows the lowered tuning ceiling when active. Opt out with
+`./renderfarm.sh start --no-throughput-tuning`. Normal start enables it.
+
+Inspect the timing summary with `./renderfarm.sh log ID`. For benchmarking
+the same input on your server, submit two jobs with identical options except
+`--capture auto` versus `--capture screenshot`, ideally running one at a time.
+Compare wall time and capture FPS, not just output FPS. Restore parallel mode
+after the comparison.

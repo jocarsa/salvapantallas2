@@ -18,6 +18,7 @@ from pathlib import Path
 from record_web import add_render_args, validate, cpu_threads
 from checkpoints import closed_segments, join_segments, probe
 from resources import Sampler, launch_reason
+from throughput import ThroughputController
 
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('RENDERFARM_DATA', str(BASE / 'data'))).expanduser().resolve()
@@ -98,7 +99,7 @@ def add_job(args):
     url, _ = validate(args)
     # Store canonical file URIs so worker cwd changes cannot break local files.
     source = url
-    options = {key: getattr(args, key) for key in ('jpeg_quality','threads','buffer','settle','chromium','no_sandbox','checkpoint_seconds','preview_interval')}
+    options = {key: getattr(args, key) for key in ('jpeg_quality','threads','buffer','settle','chromium','no_sandbox','checkpoint_seconds','preview_interval','capture')}
     if options['chromium']:
         options['chromium'] = str(Path(options['chromium']).expanduser().resolve())
     now = time.time()
@@ -411,7 +412,7 @@ def execute(job, lock, stopping, config):
 
 
 DEFAULT_CONFIG=dict(max_parallel=DEFAULT_PARALLEL,cpu_target=92,min_ram_mb=1500,ram_target=88,
-                    gpu_target=95,nvenc_target=90,vram_target=90,cooldown=10,sample_interval=2,stall_timeout=300,assembly_timeout=1800)
+                    gpu_target=95,nvenc_target=90,vram_target=90,cooldown=8,sample_interval=2,stall_timeout=300,assembly_timeout=1800)
 
 
 def worker_config(args):
@@ -460,6 +461,7 @@ def worker(args):
                 print(f'Recovered {n} interrupted job(s)',flush=True)
             print(f'Adaptive scheduler {os.getpid()} | target CPU {config["cpu_target"]}% | max {config["max_parallel"]} jobs',flush=True)
             sampler=Sampler()
+            optimizer=ThroughputController()
             last_launch=-float('inf')
             next_sample=0
             last_reason=None
@@ -498,7 +500,23 @@ def worker(args):
                         continue
                     now=time.monotonic()
                     next_sample=now+config['sample_interval']
+                    configured_limit=effective_config['max_parallel']
+                    if not getattr(args,'no_throughput_tuning',False):
+                        try:
+                            with connect() as db:
+                                live_rows=[dict(row) for row in db.execute("SELECT id,stage,frames,width,height,pause_requested,delete_requested FROM jobs WHERE status='rendering'")]
+                            rate=optimizer.observe(now,live_rows,len(active),configured_limit,bool(ready_count) and not is_paused)
+                            sample['measured_1080p_fps']=round(rate,2) if rate is not None else None
+                            effective_config['max_parallel']=optimizer.admission_limit(configured_limit)
+                            sample['tuned_limit']=effective_config['max_parallel']
+                        except sqlite3.Error as exc:
+                            print(f'Throughput sampling unavailable: {exc}',flush=True)
+                            optimizer=ThroughputController()
                     reason=launch_reason(sample,len(active),effective_config,is_paused,max(0,last_launch+config['cooldown']-now))
+                    if not reason and optimizer.waiting_for_trial():
+                        reason='Measuring aggregate rendering throughput'
+                    if reason=='Parallel job limit reached' and effective_config['max_parallel']<configured_limit:
+                        reason=f'Throughput tuning: holding at {effective_config["max_parallel"]} jobs'
                     if not reason and ready_count:
                         try:
                             job=claim(len(active))
@@ -508,6 +526,8 @@ def worker(args):
                         if job:
                             active[job['id']]=pool.submit(execute,job,lock,lambda:stop,effective_config)
                             last_launch=now
+                            if not getattr(args,'no_throughput_tuning',False):
+                                optimizer.launched(now)
                             reason='Started job #'+str(job['id'])
                     if pending_count and not ready_count and not is_paused:
                         reason='All pending jobs are held'
@@ -633,6 +653,7 @@ def main():
     p = commands.add_parser('worker',help='Run the adaptive scheduler'); p.add_argument('--once',action='store_true',help='Drain queue and exit when empty')
     for key,value in DEFAULT_CONFIG.items():
         p.add_argument('--'+key.replace('_','-'),type=int if key in ('max_parallel','min_ram_mb') else float,default=value)
+    p.add_argument('--no-throughput-tuning',action='store_true',help='Use hardware thresholds only (disable throughput trials)')
     p.set_defaults(func=worker)
     p = commands.add_parser('list'); p.add_argument('--status',choices=('all',*STATUSES),default='all'); p.set_defaults(func=list_jobs)
     for name,func in [('show',show),('cancel',cancel),('retry',retry),('log',show_log)]:
