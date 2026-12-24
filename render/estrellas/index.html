@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starfield</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000}canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<script>
+'use strict';
+const CONFIG={
+  stars:2800, fov:70, near:0.2, far:120, speed:5,
+  radiusScale:64, radiusMin:1.6, radiusMax:12,
+  brightNear:220, brightFar:35, brightMin:30, brightMax:255,
+  amplitude:10, yawPeriod:19, pitchPeriod:27, rollPeriod:41,
+  lineDistance:10, lineDepth:60, neighbors:6,
+  lineBrightness:0.11, lineBrightMin:4, lineBrightMax:65,
+  lineThicknessMin:1, lineThicknessMax:4,
+  coreFraction:0.85, glowFraction:0.55,
+  coreRadiusFactor:0.40, glowRadiusFactor:1.55,
+  resolutionScale:1
+};
+const c=CONFIG,N=c.stars,canvas=document.getElementById('canvas');
+const ctx=canvas.getContext('2d',{alpha:false});
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const TAU=Math.PI*2,tanHalf=Math.tan(c.fov*Math.PI/360);
+let W,H,aspect,f,scale,nx,ny,nz,minX,minY,minZ,head;
+const x=new Float32Array(N),y=new Float32Array(N),z=new Float32Array(N);
+const ax=new Float32Array(N),ay=new Float32Array(N),az=new Float32Array(N);
+const sx=new Float32Array(N),sy=new Float32Array(N),brightness=new Float32Array(N),radius=new Float32Array(N);
+const valid=new Uint8Array(N),next=new Int32Array(N),cellX=new Int32Array(N),cellY=new Int32Array(N),cellZ=new Int32Array(N);
+let seed=123456789;
+function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
+function spawn(i,initial){z[i]=initial?c.near+(c.far-c.near)*random():c.far*(0.8+0.2*random());x[i]=(2*random()-1)*z[i]*tanHalf;y[i]=(2*random()-1)*z[i]*tanHalf*aspect;}
+function resize(){const oldAspect=aspect;W=canvas.width=Math.max(1,Math.round(innerWidth*c.resolutionScale));H=canvas.height=Math.max(1,Math.round(innerHeight*c.resolutionScale));aspect=H/W;f=W*0.5/tanHalf;scale=W/1920;const maxX=c.lineDepth*tanHalf,maxY=maxX*aspect,d=c.lineDistance;nx=Math.ceil(2*maxX/d)+2;ny=Math.ceil(2*maxY/d)+2;nz=Math.ceil((c.lineDepth-c.near)/d)+2;minX=-maxX-d;minY=-maxY-d;minZ=c.near-d;head=new Int32Array(nx*ny*nz);if(oldAspect)for(let i=0;i<N;i++)y[i]*=aspect/oldAspect;}
+resize();addEventListener('resize',resize);for(let i=0;i<N;i++)spawn(i,true);
+// Cache Gaussian glow and solid core at quarter-pixel radius intervals.
+const sprites=[];
+for(let k=0;k<=48;k++){
+  const r=clamp(k/4,c.radiusMin,c.radiusMax),core=clamp(r*c.coreRadiusFactor,.9,3.2),sigma=clamp(r*c.glowRadiusFactor,2.2,16)/2;
+  const half=Math.ceil(3.25*sigma)+1,size=2*half+1,s=document.createElement('canvas');s.width=s.height=size;
+  const g=s.getContext('2d'),im=g.createImageData(size,size);
+  for(let j=0;j<size;j++)for(let i=0;i<size;i++){
+    const d2=(i-half)**2+(j-half)**2,p=(j*size+i)*4;
+    im.data[p]=im.data[p+1]=im.data[p+2]=255;
+    im.data[p+3]=Math.round(255*clamp((c.glowFraction*Math.exp(-d2/(2*sigma*sigma))+(d2<=core*core?c.coreFraction:0))/1.4,0,1));
+  }
+  g.putImageData(im,0,0);sprites.push(s);
+}
+function project(t,dt){
+  const amp=c.amplitude*Math.PI/180,yaw=amp*Math.sin(TAU*t/c.yawPeriod),pitch=amp*Math.sin(TAU*t/c.pitchPeriod),roll=amp*Math.sin(TAU*t/c.rollPeriod);
+  const cy=Math.cos(yaw),syaw=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch),cr=Math.cos(roll),sr=Math.sin(roll);
+  head.fill(-1);next.fill(-1);valid.fill(0);
+  for(let i=0;i<N;i++){
+    z[i]-=c.speed*dt;if(z[i]<=c.near)spawn(i,false);
+    // Inverse camera rotation: R_x^T R_y^T R_z^T.
+    const u=cr*x[i]+sr*y[i],v=-sr*x[i]+cr*y[i],w=z[i];
+    const a=cy*u-syaw*w,b=v,d=syaw*u+cy*w;
+    const X=a,Y=cp*b+sp*d,Z=-sp*b+cp*d;
+    ax[i]=X;ay[i]=Y;az[i]=Z;if(Z<=c.near)continue;
+    const px=X*f/Z+W/2,py=Y*f/Z+H/2;
+    if(px< -128*scale||px>W+128*scale||py< -128*scale||py>H+128*scale)continue;
+    sx[i]=px;sy[i]=py;valid[i]=1;
+    radius[i]=clamp(c.radiusScale/Z,c.radiusMin,c.radiusMax);
+    brightness[i]=clamp(c.brightNear*(1-(Z-c.near)/(c.far-c.near))+c.brightFar,c.brightMin,c.brightMax);
+    if(Z>c.lineDepth)continue;
+    const ix=Math.floor((X-minX)/c.lineDistance),iy=Math.floor((Y-minY)/c.lineDistance),iz=Math.floor((Z-minZ)/c.lineDistance);
+    if(ix<0||iy<0||iz<0||ix>=nx||iy>=ny||iz>=nz)continue;
+    cellX[i]=ix;cellY[i]=iy;cellZ[i]=iz;valid[i]=2;
+    const index=(iz*ny+iy)*nx+ix;next[i]=head[index];head[index]=i;
+  }
+}
+// Batch lines by quantized opacity and thickness to reduce Canvas calls.
+const bins=Array.from({length:4*16},()=>[]);
+function drawLines(){
+  for(const bin of bins)bin.length=0;
+  const threshold=c.lineDistance,threshold2=threshold*threshold;
+  for(let i=0;i<N;i++){
+    if(valid[i]!==2)continue;
+    let count=0;
+    search:for(let dz=-1;dz<=1;dz++)for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+      const ix=cellX[i]+dx,iy=cellY[i]+dy,iz=cellZ[i]+dz;
+      if(ix<0||iy<0||iz<0||ix>=nx||iy>=ny||iz>=nz)continue;
+      for(let j=head[(iz*ny+iy)*nx+ix];j!==-1;j=next[j]){
+        if(j<=i)continue;
+        const a=ax[j]-ax[i],b=ay[j]-ay[i],d=az[j]-az[i],d2=a*a+b*b+d*d;
+        if(d2>threshold2)continue;
+        const df=1-Math.sqrt(d2)/threshold,zf=1-clamp(((az[i]+az[j])*0.5-c.near)/(c.lineDepth-c.near),0,1);
+        const thick=Math.round(clamp(1+3*(.85*df+.55*zf),c.lineThicknessMin,c.lineThicknessMax));
+        const lb=clamp((brightness[i]+brightness[j])*.5*c.lineBrightness*(.35+.65*df)*(.6+.4*zf),c.lineBrightMin,c.lineBrightMax);
+        const alpha=clamp(lb*.18*(2*thick+1)/255,0,1),level=clamp(Math.round(alpha*128),1,16);
+        bins[(thick-1)*16+level-1].push(sx[i],sy[i],sx[j],sy[j]);
+        if(++count>=c.neighbors)break search;
+      }
+    }
+  }
+  ctx.strokeStyle='#fff';ctx.lineCap='round';
+  // Small batches retain additive overlap between groups of segments.
+  for(let k=0;k<bins.length;k++){
+    const bin=bins[k];if(!bin.length)continue;
+    ctx.lineWidth=2*(1+Math.floor(k/16))*scale;ctx.globalAlpha=(k%16+1)/128;
+    for(let start=0;start<bin.length;start+=256){ctx.beginPath();for(let j=start;j<Math.min(start+256,bin.length);j+=4){ctx.moveTo(bin[j],bin[j+1]);ctx.lineTo(bin[j+2],bin[j+3]);}ctx.stroke();}
+  }
+}
+function drawStars(){
+  for(let i=0;i<N;i++){
+    if(!valid[i])continue;
+    const s=sprites[Math.round(radius[i]*4)],size=s.width*scale;
+    ctx.globalAlpha=Math.min(1,brightness[i]*1.4/255);
+    ctx.drawImage(s,sx[i]-size/2,sy[i]-size/2,size,size);
+  }
+}
+let previous=null,time=0;
+function frame(now){
+  const dt=previous===null?1/60:Math.min(.1,(now-previous)/1000);previous=now;time+=dt;
+  project(time,dt);
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+  ctx.globalCompositeOperation='lighter';drawLines();drawStars();ctx.globalAlpha=1;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
