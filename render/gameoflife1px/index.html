@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GPU Game of Life</title><style>
+*{box-sizing:border-box}body{margin:0;background:#000;color:#fff;font:12px monospace;overflow:hidden}canvas{display:block;width:100vw;height:100vh;image-rendering:pixelated}#ui{position:fixed;top:12px;left:12px;background:#101510dc;padding:10px;border:1px solid #536353;border-radius:6px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}button,input{accent-color:#6f9}button{background:#26352c;color:white;border:1px solid #536353;padding:5px 9px;cursor:pointer}#error{position:fixed;top:60px;left:12px;color:#faa;white-space:pre-wrap}
+</style></head><body><canvas id="life"></canvas><div id="ui" hidden style="display:none"><span id="stats">GPU Game of Life</span><button id="pause">Pause</button><button id="reset">Randomize</button><label>Steps/frame <input id="speed" type="range" min="1" max="64" value="1"><span id="steps">1</span></label><label>Density <input id="density" type="range" min="5" max="90" value="30"></label><button id="hide">Hide</button></div><div id="error"></div><script>
+'use strict';
+try {
+const $=id=>document.getElementById(id), canvas=$('life');
+const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,preserveDrawingBuffer:false,powerPreference:'high-performance'});
+if(!gl)throw Error('WebGL 2 is unavailable. Enable hardware acceleration.');
+const vertex=`#version 300 es
+void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.0-1.0,0,1);}`;
+function program(fragment){const p=gl.createProgram();for(const [type,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(p,s);gl.deleteShader(s);}gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));return p;}
+const header=`#version 300 es
+precision highp float;precision highp int;out vec4 color;`;
+const evolve=program(header+`
+uniform sampler2D state;
+void main(){ivec2 p=ivec2(gl_FragCoord.xy),s=textureSize(state,0);int x=p.x,y=p.y;int l=x==0?s.x-1:x-1,r=x==s.x-1?0:x+1,b=y==0?s.y-1:y-1,t=y==s.y-1?0:y+1;
+float n=texelFetch(state,ivec2(l,b),0).r+texelFetch(state,ivec2(x,b),0).r+texelFetch(state,ivec2(r,b),0).r+texelFetch(state,ivec2(l,y),0).r+texelFetch(state,ivec2(r,y),0).r+texelFetch(state,ivec2(l,t),0).r+texelFetch(state,ivec2(x,t),0).r+texelFetch(state,ivec2(r,t),0).r;
+float a=texelFetch(state,p,0).r;float v=float(n==3.0||(n==2.0&&a==1.0));color=vec4(v,0,0,1);}`);
+const compare=program(header+`
+uniform sampler2D state;uniform sampler2D older;
+void main(){ivec2 base=ivec2(gl_FragCoord.xy)*16,s=textureSize(state,0);int n=0;
+for(int y=0;y<16;y++)for(int x=0;x<16;x++){ivec2 p=base+ivec2(x,y);if(all(lessThan(p,s))&&texelFetch(state,p,0).r!=texelFetch(older,p,0).r)n++;}
+color=vec4(float(n%256)/255.0,float(n/256)/255.0,0,1);}`);
+gl.useProgram(compare);gl.uniform1i(gl.getUniformLocation(compare,'state'),0);gl.uniform1i(gl.getUniformLocation(compare,'older'),1);
+const display=program(header+`uniform sampler2D state;uniform vec3 background;uniform vec3 foreground;void main(){float v=texelFetch(state,ivec2(gl_FragCoord.xy),0).r;color=vec4(mix(background,foreground,v),1.0);}`);
+const seed=program(header+`uniform uint salt;uniform float density;uint hash(uint x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return x;}void main(){uvec2 p=uvec2(gl_FragCoord.xy);uint h=hash(p.x+hash(p.y+salt));float v=float(float(h>>8u)/16777216.0<density);color=vec4(v,0,0,1);}`);
+const saltLoc=gl.getUniformLocation(seed,'salt'),densityLoc=gl.getUniformLocation(seed,'density');
+for(const p of [evolve,display]){gl.useProgram(p);gl.uniform1i(gl.getUniformLocation(p,'state'),0);}
+gl.disable(gl.BLEND);gl.disable(gl.DITHER);gl.activeTexture(gl.TEXTURE0);gl.bindVertexArray(gl.createVertexArray());
+let textures=[],fb=[],front=0,generation=0,paused=false,steps=1,last=performance.now(),frames=0,prevGen=0;
+let lastProbe=0,quietSince=null,born=0,activity=1,probeTexture=null,probeFB=null,probePixels=null,pw=0,ph=0;
+const STALL_MS=4000,PROBE_MS=500,MIN_ACTIVITY=0.001,MAX_AGE=120000;
+function clearProbes(){quietSince=null;lastProbe=0;born=performance.now();activity=1;}
+function setupProbe(){if(probeTexture)gl.deleteTexture(probeTexture);if(probeFB)gl.deleteFramebuffer(probeFB);pw=Math.ceil(canvas.width/16);ph=Math.ceil(canvas.height/16);probePixels=new Uint8Array(pw*ph*4);probeTexture=gl.createTexture();gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,probeTexture);gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,pw,ph);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);probeFB=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,probeFB);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,probeTexture,0);if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Activity framebuffer incomplete');}
+function probe(a,b,now){gl.bindFramebuffer(gl.FRAMEBUFFER,probeFB);gl.viewport(0,0,pw,ph);gl.useProgram(compare);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,textures[a]);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,textures[b]);draw();gl.readPixels(0,0,pw,ph,gl.RGBA,gl.UNSIGNED_BYTE,probePixels);let count=0;for(let i=0;i<probePixels.length;i+=4)count+=probePixels[i]+256*probePixels[i+1];activity=count/(canvas.width*canvas.height);gl.bindTexture(gl.TEXTURE_2D,null);gl.activeTexture(gl.TEXTURE0);gl.viewport(0,0,canvas.width,canvas.height);if(activity<MIN_ACTIVITY){if(quietSince===null)quietSince=now;if(now-quietSince>=STALL_MS)return true;}else quietSince=null;return false;}
+function draw(){gl.drawArrays(gl.TRIANGLES,0,3);}
+function show(){gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(display);gl.bindTexture(gl.TEXTURE_2D,textures[front]);draw();}
+const bgLoc=gl.getUniformLocation(display,'background'),fgLoc=gl.getUniformLocation(display,'foreground');
+function palette(){
+ const white=Math.random()<0.5;
+ const h=Math.random()*6, c=0.65+Math.random()*0.35, x=c*(1-Math.abs(h%2-1));
+ const rgb=[[c,x,0],[x,c,0],[0,c,x],[0,x,c],[x,0,c],[c,0,x]][Math.floor(h)];
+ const fg=rgb.map(v=>white?0.035+v*0.36:0.60+v*0.40);
+ gl.useProgram(display);gl.uniform3f(bgLoc,white?1:0,white?1:0,white?1:0);gl.uniform3fv(fgLoc,fg);
+}
+function randomize(){clearProbes();palette();front=0;generation=0;prevGen=0;frames=0;last=performance.now();gl.bindTexture(gl.TEXTURE_2D,null);gl.bindFramebuffer(gl.FRAMEBUFFER,fb[0]);gl.useProgram(seed);gl.uniform1ui(saltLoc,Math.random()*4294967296>>>0);gl.uniform1f(densityLoc,+$('density').value/100);draw();show();}
+function resize(){for(const t of textures)gl.deleteTexture(t);for(const f of fb)gl.deleteFramebuffer(f);textures=[];fb=[];const max=gl.getParameter(gl.MAX_TEXTURE_SIZE);canvas.width=Math.min(max,Math.max(1,Math.round(innerWidth*devicePixelRatio)));canvas.height=Math.min(max,Math.max(1,Math.round(innerHeight*devicePixelRatio)));gl.viewport(0,0,canvas.width,canvas.height);for(let i=0;i<3;i++){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texStorage2D(gl.TEXTURE_2D,1,gl.R8,canvas.width,canvas.height);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Framebuffer incomplete');textures.push(t);fb.push(f);}setupProbe();randomize();}
+function tick(now){if(gl.isContextLost()){requestAnimationFrame(tick);return;}if(!paused){if(now-born>=MAX_AGE)randomize();for(let i=0;i<steps;i++){const next=(front+1)%3;gl.useProgram(evolve);gl.bindFramebuffer(gl.FRAMEBUFFER,fb[next]);gl.bindTexture(gl.TEXTURE_2D,textures[front]);draw();front=next;generation++;if(generation>=2&&now-lastProbe>=PROBE_MS){lastProbe=now;if(probe(front,(front+1)%3,now)){randomize();break;}}}}show();frames++;if(now-last>=500){const sec=(now-last)/1000;$('stats').textContent=`${canvas.width}×${canvas.height} | ${(canvas.width*canvas.height).toLocaleString()} cells | Activity ${(activity*100).toFixed(3)}% | Gen ${generation.toLocaleString()} | ${(frames/sec).toFixed(0)} FPS | ${((generation-prevGen)/sec).toFixed(0)} gen/s`;last=now;frames=0;prevGen=generation;}requestAnimationFrame(tick);}
+function toggle(){clearProbes();paused=!paused;$('pause').textContent=paused?'Resume':'Pause';}
+$('pause').onclick=toggle;$('reset').onclick=randomize;$('speed').oninput=e=>{$('steps').textContent=steps=+e.target.value;};$('hide').onclick=()=>$('ui').hidden=true; // explicit display override below
+function toggleUI(){const u=$('ui');u.hidden=!u.hidden;u.style.display=u.hidden?'none':'flex';} $('hide').onclick=toggleUI;
+addEventListener('keydown',e=>{if(e.target.matches('input,button'))return;if(e.code==='Space'){e.preventDefault();toggle();}if(e.key.toLowerCase()==='r')randomize();if(e.key.toLowerCase()==='h')toggleUI();if(e.key.toLowerCase()==='c'){palette();show();}});canvas.addEventListener('click',randomize);addEventListener('resize',resize);canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();$('error').textContent='GPU context lost. Waiting for recovery…';});canvas.addEventListener('webglcontextrestored',()=>location.reload());resize();requestAnimationFrame(tick);
+}catch(e){document.getElementById('error').textContent=e.message;}
+</script></body></html>
