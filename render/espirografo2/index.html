@@ -1,0 +1,1137 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Generative Neon Spirograph</title>
+
+<style>
+    * {
+        box-sizing: border-box;
+    }
+
+    html, body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: radial-gradient(
+            ellipse at center,
+            #101024 0%,
+            #050510 60%,
+            #010104 100%
+        );
+    }
+
+    canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+    }
+
+    #mechanism {
+        pointer-events: none;
+        opacity: 0;
+    }
+</style>
+</head>
+<body>
+
+<canvas id="artwork"></canvas>
+<canvas id="mechanism"></canvas>
+
+<script>
+"use strict";
+
+// ========================================
+// CONFIGURATION
+// ========================================
+
+const CONFIG = {
+
+    // Geometry
+    minArms: 2,
+    maxArms: 4,
+    scale: 0.44,
+
+    // Simulation
+    stepsPerFrame: 24,
+    maxSteps: 180000,
+    minSteps: 12000,
+    speed: 0.008,
+
+    // Ribbon thickness
+    lineWidth: 5,
+    lineOpacity: 0.85,
+
+    variableWidth: true,
+    minLineWidth: 2,
+    maxLineWidth: 10,
+    widthFrequency: 0.001,
+
+    // Multilayer neon glow
+    glow: true,
+    glowWidth: 20,
+    glowOpacity: 0.08,
+    atmosphericGlowOpacity: 0.015,
+
+    // Inner ribbon
+    innerRibbonWidth: 0.65,
+    innerRibbonOpacity: 0.85,
+
+    // Central luminous filament
+    filamentWidth: 0.18,
+    filamentOpacity: 0.8,
+
+    // Colours
+    hueSpeed: 0.045,
+    saturation: 95,
+    lightness: 65,
+
+    // Rotating mechanism
+    showMechanism: true,
+    mechanismOpacity: 0.35,
+    orbitOpacity: 0.12,
+
+    // Random mechanism visibility
+    randomMechanism: true,
+
+    mechanismVisibleMin: 2000,
+    mechanismVisibleMax: 6000,
+
+    mechanismHiddenMin: 3000,
+    mechanismHiddenMax: 12000,
+
+    mechanismFadeDuration: 1200,
+
+    // Automatic restart
+    autoRestart: true,
+    restartDelay: 5000,
+    closureDistance: 1.5,
+
+    // Luminous particles
+    particles: true,
+    particleProbability: 0.008,
+    particleMinRadius: 2,
+    particleMaxRadius: 7,
+
+    // Rendering
+    maxPixelRatio: 2
+};
+
+// ========================================
+// CANVAS
+// ========================================
+
+const artwork = document.querySelector("#artwork");
+const mechanism = document.querySelector("#mechanism");
+
+const ctx = artwork.getContext("2d");
+const mech = mechanism.getContext("2d");
+
+const TAU = Math.PI * 2;
+
+let width;
+let height;
+let centerX;
+let centerY;
+let dpr;
+
+let arms = [];
+
+let previousPoint;
+let initialPoint;
+
+let counter = 0;
+let hueOffset = 0;
+
+let paused = false;
+let finished = false;
+
+let finishTime = 0;
+let periodSteps = 0;
+
+let mechanismAlpha = 0;
+let mechanismTarget = 0;
+let mechanismNextChange = 0;
+
+let lastFrameTime = 0;
+let simulationTime = 0;
+
+// ========================================
+// UTILITIES
+// ========================================
+
+function random(min, max) {
+    return min + Math.random() * (max - min);
+}
+
+function randomInt(min, max) {
+    return Math.floor(random(min, max + 1));
+}
+
+function distance(a, b) {
+    return Math.hypot(
+        a.x - b.x,
+        a.y - b.y
+    );
+}
+
+function gcd(a, b) {
+
+    a = Math.abs(a);
+    b = Math.abs(b);
+
+    while (b !== 0) {
+
+        const remainder = a % b;
+
+        a = b;
+        b = remainder;
+    }
+
+    return a;
+}
+
+function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+}
+
+// ========================================
+// RESIZE
+// ========================================
+
+function resize() {
+
+    dpr = Math.min(
+        window.devicePixelRatio || 1,
+        CONFIG.maxPixelRatio
+    );
+
+    width = window.innerWidth;
+    height = window.innerHeight;
+
+    centerX = width / 2;
+    centerY = height / 2;
+
+    for (const canvas of [artwork, mechanism]) {
+
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    mech.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    mech.lineCap = "round";
+    mech.lineJoin = "round";
+
+    generate();
+}
+
+// ========================================
+// GENERATE NEW SPIROGRAPH
+// ========================================
+
+function generate() {
+
+    ctx.clearRect(0, 0, width, height);
+    mech.clearRect(0, 0, width, height);
+
+    arms = [];
+
+    counter = 0;
+    finished = false;
+    finishTime = 0;
+
+    hueOffset = random(0, 360);
+
+    const numberOfArms = randomInt(
+        CONFIG.minArms,
+        CONFIG.maxArms
+    );
+
+    const maxRadius =
+        Math.min(width, height) * CONFIG.scale;
+
+    let totalRadius = 0;
+
+    for (let i = 0; i < numberOfArms; i++) {
+
+        const radius = random(0.25, 1);
+
+        const frequency =
+            randomInt(1, 23) *
+            (Math.random() < 0.5 ? -1 : 1);
+
+        const angle = random(0, TAU);
+
+        arms.push({
+            radius: radius,
+            angle: angle,
+            initialAngle: angle,
+            frequency: frequency,
+            velocity: 0
+        });
+
+        totalRadius += radius;
+    }
+
+    const divisor = arms.reduce(
+        (value, arm) => gcd(
+            value,
+            arm.frequency
+        ),
+        0
+    );
+
+    const baseSpeed = CONFIG.speed / 20;
+
+    periodSteps = Math.max(
+        CONFIG.minSteps,
+        Math.ceil(TAU / (baseSpeed * divisor))
+    );
+
+    // Adjust angular velocities so the complete
+    // trajectory closes after an exact number of steps.
+
+    const exactSpeed =
+        TAU / (periodSteps * divisor);
+
+    for (const arm of arms) {
+
+        arm.radius =
+            arm.radius /
+            totalRadius *
+            maxRadius;
+
+        arm.velocity =
+            arm.frequency * exactSpeed;
+    }
+
+    initialPoint = calculatePoint();
+
+    previousPoint = {
+        ...initialPoint
+    };
+
+    // Random initial mechanism visibility
+
+    mechanismAlpha = 0;
+
+    mechanismTarget =
+        CONFIG.showMechanism &&
+        (
+            !CONFIG.randomMechanism ||
+            Math.random() < 0.5
+        )
+        ? 1
+        : 0;
+
+    mechanismNextChange =
+        simulationTime +
+        getMechanismDuration();
+
+    mechanism.style.opacity = "0";
+}
+
+// ========================================
+// CALCULATE END POINT
+// ========================================
+
+function calculatePoint() {
+
+    let x = centerX;
+    let y = centerY;
+
+    for (const arm of arms) {
+
+        x += Math.cos(arm.angle) * arm.radius;
+        y += Math.sin(arm.angle) * arm.radius;
+    }
+
+    return { x, y };
+}
+
+// ========================================
+// RANDOM MECHANISM VISIBILITY
+// ========================================
+
+function getMechanismDuration() {
+
+    if (mechanismTarget === 1) {
+
+        return random(
+            CONFIG.mechanismVisibleMin,
+            CONFIG.mechanismVisibleMax
+        );
+
+    } else {
+
+        return random(
+            CONFIG.mechanismHiddenMin,
+            CONFIG.mechanismHiddenMax
+        );
+    }
+}
+
+function updateMechanismVisibility(now, delta) {
+
+    if (!CONFIG.showMechanism || finished) {
+
+        mechanismTarget = 0;
+
+    } else if (CONFIG.randomMechanism) {
+
+        if (now >= mechanismNextChange) {
+
+            mechanismTarget =
+                mechanismTarget === 1 ? 0 : 1;
+
+            mechanismNextChange =
+                now + getMechanismDuration();
+        }
+
+    } else {
+
+        mechanismTarget = 1;
+    }
+
+    const smoothing = 1 - Math.exp(
+        -4 * delta /
+        Math.max(1, CONFIG.mechanismFadeDuration)
+    );
+
+    mechanismAlpha +=
+        (mechanismTarget - mechanismAlpha) *
+        smoothing;
+
+    if (
+        Math.abs(
+            mechanismTarget - mechanismAlpha
+        ) < 0.001
+    ) {
+        mechanismAlpha = mechanismTarget;
+    }
+
+    mechanism.style.opacity =
+        mechanismAlpha.toFixed(4);
+}
+
+// ========================================
+// DRAW A RIBBON LAYER
+// ========================================
+
+function strokeLayer(
+    from,
+    to,
+    thickness,
+    color,
+    composite = "source-over"
+) {
+
+    ctx.globalCompositeOperation = composite;
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = thickness;
+
+    ctx.beginPath();
+
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+
+    ctx.stroke();
+}
+
+// ========================================
+// DRAW MULTILAYER NEON ARTWORK
+// ========================================
+
+function drawStep() {
+
+    counter++;
+
+    for (const arm of arms) {
+
+        arm.angle =
+            arm.initialAngle +
+            counter * arm.velocity;
+    }
+
+    const point = calculatePoint();
+
+    // Continuously evolving rainbow colours
+
+    const hue = (
+        hueOffset +
+        counter * CONFIG.hueSpeed +
+        Math.sin(counter * 0.0007) * 70
+    ) % 360;
+
+    const lightness = clamp(
+        CONFIG.lightness +
+        Math.sin(counter * 0.003) * 12,
+        0,
+        100
+    );
+
+    // Organic variation in ribbon thickness
+
+    const widthFactor = (
+        Math.sin(
+            counter * CONFIG.widthFrequency
+        ) + 1
+    ) / 2;
+
+    const thickness = CONFIG.variableWidth
+        ? CONFIG.minLineWidth +
+          widthFactor *
+          (
+              CONFIG.maxLineWidth -
+              CONFIG.minLineWidth
+          )
+        : CONFIG.lineWidth;
+
+    // ====================================
+    // LAYER 1: ATMOSPHERIC GLOW
+    // ====================================
+
+    if (CONFIG.glow) {
+
+        strokeLayer(
+
+            previousPoint,
+            point,
+
+            thickness + CONFIG.glowWidth * 2,
+
+            `hsla(
+                ${hue},
+                100%,
+                45%,
+                ${CONFIG.atmosphericGlowOpacity}
+            )`,
+
+            "lighter"
+        );
+
+        // ================================
+        // LAYER 2: CONCENTRATED NEON GLOW
+        // ================================
+
+        strokeLayer(
+
+            previousPoint,
+            point,
+
+            thickness + CONFIG.glowWidth,
+
+            `hsla(
+                ${hue},
+                100%,
+                55%,
+                ${CONFIG.glowOpacity}
+            )`,
+
+            "lighter"
+        );
+    }
+
+    // ====================================
+    // LAYER 3: SATURATED OUTER RIBBON
+    // ====================================
+
+    strokeLayer(
+
+        previousPoint,
+        point,
+
+        thickness,
+
+        `hsla(
+            ${hue},
+            100%,
+            45%,
+            ${CONFIG.lineOpacity}
+        )`
+    );
+
+    // ====================================
+    // LAYER 4: BRIGHT INNER RIBBON
+    // ====================================
+
+    strokeLayer(
+
+        previousPoint,
+        point,
+
+        thickness * CONFIG.innerRibbonWidth,
+
+        `hsla(
+            ${hue},
+            ${CONFIG.saturation}%,
+            ${lightness}%,
+            ${CONFIG.innerRibbonOpacity}
+        )`
+    );
+
+    // ====================================
+    // LAYER 5: LUMINOUS CENTRAL FILAMENT
+    // ====================================
+
+    strokeLayer(
+
+        previousPoint,
+        point,
+
+        Math.max(
+            0.5,
+            thickness * CONFIG.filamentWidth
+        ),
+
+        `hsla(
+            ${hue},
+            70%,
+            90%,
+            ${CONFIG.filamentOpacity}
+        )`
+    );
+
+    // ====================================
+    // LUMINOUS PARTICLES
+    // ====================================
+
+    if (
+        CONFIG.particles &&
+        Math.random() < CONFIG.particleProbability
+    ) {
+
+        drawParticle(
+            point.x,
+            point.y,
+            hue
+        );
+    }
+
+    previousPoint = point;
+
+    // ====================================
+    // COMPLETION DETECTION
+    // ====================================
+
+    if (
+        (
+            counter >= periodSteps &&
+            distance(point, initialPoint) <
+                CONFIG.closureDistance
+        ) ||
+        counter >= CONFIG.maxSteps
+    ) {
+
+        finished = true;
+        finishTime = simulationTime;
+    }
+}
+
+// ========================================
+// LUMINOUS PARTICLES
+// ========================================
+
+function drawParticle(x, y, hue) {
+
+    const radius = random(
+        CONFIG.particleMinRadius,
+        CONFIG.particleMaxRadius
+    );
+
+    const gradient = ctx.createRadialGradient(
+        x, y, 0,
+        x, y, radius
+    );
+
+    gradient.addColorStop(
+        0,
+        "rgba(255,255,255,0.95)"
+    );
+
+    gradient.addColorStop(
+        0.15,
+        `hsla(${hue},100%,90%,0.85)`
+    );
+
+    gradient.addColorStop(
+        0.4,
+        `hsla(${hue},100%,65%,0.4)`
+    );
+
+    gradient.addColorStop(
+        1,
+        `hsla(${hue},100%,50%,0)`
+    );
+
+    ctx.globalCompositeOperation = "lighter";
+
+    ctx.fillStyle = gradient;
+
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, TAU);
+    ctx.fill();
+
+    ctx.globalCompositeOperation = "source-over";
+}
+
+// ========================================
+// DRAW ROTATING MECHANISM
+// ========================================
+
+function drawMechanism() {
+
+    mech.clearRect(0, 0, width, height);
+
+    if (mechanismAlpha < 0.001) {
+        return;
+    }
+
+    let x = centerX;
+    let y = centerY;
+
+    for (let i = 0; i < arms.length; i++) {
+
+        const arm = arms[i];
+
+        const nextX =
+            x +
+            Math.cos(arm.angle) *
+            arm.radius;
+
+        const nextY =
+            y +
+            Math.sin(arm.angle) *
+            arm.radius;
+
+        const hue = (
+            hueOffset +
+            i * 70 +
+            counter * 0.03
+        ) % 360;
+
+        // Orbital circumference
+
+        mech.strokeStyle =
+            `hsla(
+                ${hue},
+                80%,
+                65%,
+                ${CONFIG.orbitOpacity}
+            )`;
+
+        mech.lineWidth = 0.75;
+        mech.setLineDash([3, 5]);
+
+        mech.beginPath();
+        mech.arc(x, y, arm.radius, 0, TAU);
+        mech.stroke();
+
+        mech.setLineDash([]);
+
+        // External arm glow
+
+        mech.strokeStyle =
+            `hsla(${hue},100%,60%,0.08)`;
+
+        mech.lineWidth = 12;
+
+        mech.beginPath();
+        mech.moveTo(x, y);
+        mech.lineTo(nextX, nextY);
+        mech.stroke();
+
+        // Main rotating arm
+
+        mech.strokeStyle =
+            `hsla(
+                ${hue},
+                90%,
+                75%,
+                ${CONFIG.mechanismOpacity}
+            )`;
+
+        mech.lineWidth = 2.5;
+
+        mech.beginPath();
+        mech.moveTo(x, y);
+        mech.lineTo(nextX, nextY);
+        mech.stroke();
+
+        // Luminous central arm line
+
+        mech.strokeStyle =
+            `hsla(${hue},80%,90%,0.5)`;
+
+        mech.lineWidth = 0.75;
+
+        mech.beginPath();
+        mech.moveTo(x, y);
+        mech.lineTo(nextX, nextY);
+        mech.stroke();
+
+        // Joint outer ring
+
+        mech.strokeStyle =
+            `hsla(${hue},100%,75%,0.45)`;
+
+        mech.lineWidth = 1;
+
+        mech.beginPath();
+        mech.arc(x, y, 6, 0, TAU);
+        mech.stroke();
+
+        // Joint luminous centre
+
+        mech.fillStyle =
+            `hsla(${hue},100%,85%,0.85)`;
+
+        mech.beginPath();
+        mech.arc(x, y, 3, 0, TAU);
+        mech.fill();
+
+        x = nextX;
+        y = nextY;
+    }
+
+    // ====================================
+    // GLOWING DRAWING HEAD
+    // ====================================
+
+    const headHue = (
+        hueOffset +
+        counter * CONFIG.hueSpeed
+    ) % 360;
+
+    const gradient = mech.createRadialGradient(
+        x, y, 0,
+        x, y, 24
+    );
+
+    gradient.addColorStop(
+        0,
+        "#ffffff"
+    );
+
+    gradient.addColorStop(
+        0.12,
+        "#ffffffdd"
+    );
+
+    gradient.addColorStop(
+        0.3,
+        `hsla(${headHue},100%,85%,0.65)`
+    );
+
+    gradient.addColorStop(
+        0.6,
+        `hsla(${headHue},100%,55%,0.2)`
+    );
+
+    gradient.addColorStop(
+        1,
+        `hsla(${headHue},100%,55%,0)`
+    );
+
+    mech.fillStyle = gradient;
+
+    mech.beginPath();
+    mech.arc(x, y, 24, 0, TAU);
+    mech.fill();
+}
+
+// ========================================
+// SAVE ARTWORK AS PNG
+// ========================================
+
+function saveImage() {
+
+    const output = document.createElement("canvas");
+
+    output.width = artwork.width;
+    output.height = artwork.height;
+
+    const out = output.getContext("2d");
+
+    const gradient = out.createRadialGradient(
+
+        output.width / 2,
+        output.height / 2,
+        0,
+
+        output.width / 2,
+        output.height / 2,
+
+        Math.hypot(
+            output.width,
+            output.height
+        ) / 2
+    );
+
+    gradient.addColorStop(0, "#101024");
+    gradient.addColorStop(0.6, "#050510");
+    gradient.addColorStop(1, "#010104");
+
+    out.fillStyle = gradient;
+
+    out.fillRect(
+        0,
+        0,
+        output.width,
+        output.height
+    );
+
+    // Export only the artwork.
+    // The rotating mechanism is not included.
+
+    out.drawImage(artwork, 0, 0);
+
+    output.toBlob(blob => {
+
+        if (!blob) return;
+
+        const url = URL.createObjectURL(blob);
+
+        const link = document.createElement("a");
+
+        link.download =
+            `neon-spirograph-${Date.now()}.png`;
+
+        link.href = url;
+
+        link.click();
+
+        setTimeout(
+            () => URL.revokeObjectURL(url),
+            1000
+        );
+
+    }, "image/png");
+}
+
+// ========================================
+// ANIMATION LOOP
+// ========================================
+
+function animate(now) {
+
+    const delta = lastFrameTime
+        ? Math.min(now - lastFrameTime, 100)
+        : 16.67;
+
+    lastFrameTime = now;
+
+    if (!paused) {
+
+        simulationTime += delta;
+
+        if (!finished) {
+
+            for (
+                let i = 0;
+                i < CONFIG.stepsPerFrame && !finished;
+                i++
+            ) {
+
+                drawStep();
+            }
+
+        } else if (
+            CONFIG.autoRestart &&
+            simulationTime - finishTime >
+                CONFIG.restartDelay
+        ) {
+
+            generate();
+        }
+
+        updateMechanismVisibility(
+            simulationTime,
+            delta
+        );
+
+        drawMechanism();
+    }
+
+    requestAnimationFrame(animate);
+}
+
+// ========================================
+// INTERACTION
+// ========================================
+
+window.addEventListener("resize", resize);
+
+window.addEventListener("click", generate);
+
+window.addEventListener("keydown", event => {
+
+    if (event.repeat) return;
+
+    switch (event.key.toLowerCase()) {
+
+        // Pause / resume
+
+        case " ":
+
+            event.preventDefault();
+
+            paused = !paused;
+
+            break;
+
+        // Enable / disable mechanism
+
+        case "h":
+
+            CONFIG.showMechanism =
+                !CONFIG.showMechanism;
+
+            if (!CONFIG.showMechanism) {
+
+                mechanismTarget = 0;
+                mechanismAlpha = 0;
+                mechanism.style.opacity = "0";
+
+            } else {
+
+                mechanismTarget = 1;
+
+                mechanismNextChange =
+                    simulationTime +
+                    getMechanismDuration();
+            }
+
+            break;
+
+        // Toggle random mechanism visibility
+
+        case "m":
+
+            CONFIG.randomMechanism =
+                !CONFIG.randomMechanism;
+
+            mechanismTarget = 1;
+
+            mechanismNextChange =
+                simulationTime +
+                getMechanismDuration();
+
+            break;
+
+        // Save artwork
+
+        case "s":
+
+            saveImage();
+
+            break;
+
+        // Generate new artwork
+
+        case "r":
+
+            generate();
+
+            break;
+
+        // Fullscreen
+
+        case "f":
+
+            if (!document.fullscreenElement) {
+
+                document.documentElement
+                    .requestFullscreen()
+                    .catch(console.error);
+
+            } else {
+
+                document.exitFullscreen()
+                    .catch(console.error);
+            }
+
+            break;
+
+        // Increase drawing speed
+
+        case "+":
+        case "=":
+
+            CONFIG.stepsPerFrame = Math.min(
+                500,
+                CONFIG.stepsPerFrame + 8
+            );
+
+            break;
+
+        // Decrease drawing speed
+
+        case "-":
+
+            CONFIG.stepsPerFrame = Math.max(
+                1,
+                CONFIG.stepsPerFrame - 8
+            );
+
+            break;
+
+        // Increase ribbon thickness
+
+        case "arrowup":
+
+            event.preventDefault();
+
+            CONFIG.minLineWidth += 0.5;
+            CONFIG.maxLineWidth += 1;
+            CONFIG.lineWidth += 1;
+
+            break;
+
+        // Decrease ribbon thickness
+
+        case "arrowdown":
+
+            event.preventDefault();
+
+            CONFIG.minLineWidth = Math.max(
+                0.5,
+                CONFIG.minLineWidth - 0.5
+            );
+
+            CONFIG.maxLineWidth = Math.max(
+                CONFIG.minLineWidth,
+                CONFIG.maxLineWidth - 1
+            );
+
+            CONFIG.lineWidth = Math.max(
+                0.5,
+                CONFIG.lineWidth - 1
+            );
+
+            break;
+    }
+});
+
+// ========================================
+// START
+// ========================================
+
+resize();
+
+requestAnimationFrame(animate);
+
+</script>
+</body>
+</html>
+
