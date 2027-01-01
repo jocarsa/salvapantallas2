@@ -1,0 +1,366 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starfield</title>
+<style>
+* {
+    box-sizing: border-box;
+}
+
+html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+}
+
+canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+</style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+
+<script>
+'use strict';
+
+const CONFIG = {
+    stars: 28000,
+    fov: 70,
+    near: 0.2,
+    far: 120,
+    speed: 5,
+
+    radiusScale: 64,
+    radiusMin: 1.6,
+    radiusMax: 12,
+
+    brightNear: 220,
+    brightFar: 35,
+    brightMin: 30,
+    brightMax: 255,
+
+    amplitude: 10,
+    yawPeriod: 19,
+    pitchPeriod: 27,
+    rollPeriod: 41,
+
+    coreFraction: 0.85,
+    glowFraction: 0.55,
+    coreRadiusFactor: 0.40,
+    glowRadiusFactor: 1.55,
+
+    resolutionScale: 1
+};
+
+const c = CONFIG;
+const N = c.stars;
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', { alpha: false });
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const TAU = Math.PI * 2;
+const tanHalf = Math.tan(c.fov * Math.PI / 360);
+
+let W, H, aspect, f, scale;
+
+// Star positions
+const x = new Float32Array(N);
+const y = new Float32Array(N);
+const z = new Float32Array(N);
+
+// Projected positions
+const sx = new Float32Array(N);
+const sy = new Float32Array(N);
+
+const brightness = new Float32Array(N);
+const radius = new Float32Array(N);
+const valid = new Uint8Array(N);
+
+// Deterministic random generator
+let seed = 123456789;
+
+function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+}
+
+// Generate a star
+function spawn(i, initial) {
+    z[i] = initial
+        ? c.near + (c.far - c.near) * random()
+        : c.far * (0.8 + 0.2 * random());
+
+    x[i] = (2 * random() - 1) * z[i] * tanHalf;
+    y[i] = (2 * random() - 1) * z[i] * tanHalf * aspect;
+}
+
+// Resize canvas
+function resize() {
+    const oldAspect = aspect;
+
+    W = canvas.width = Math.max(
+        1,
+        Math.round(innerWidth * c.resolutionScale)
+    );
+
+    H = canvas.height = Math.max(
+        1,
+        Math.round(innerHeight * c.resolutionScale)
+    );
+
+    aspect = H / W;
+    f = W * 0.5 / tanHalf;
+    scale = W / 1920;
+
+    if (oldAspect) {
+        for (let i = 0; i < N; i++) {
+            y[i] *= aspect / oldAspect;
+        }
+    }
+}
+
+resize();
+
+addEventListener('resize', resize);
+
+for (let i = 0; i < N; i++) {
+    spawn(i, true);
+}
+
+// Cache Gaussian glow and solid core sprites
+const sprites = [];
+
+for (let k = 0; k <= Math.ceil(c.radiusMax * 4); k++) {
+
+    const r = clamp(
+        k / 4,
+        c.radiusMin,
+        c.radiusMax
+    );
+
+    const core = clamp(
+        r * c.coreRadiusFactor,
+        0.9,
+        3.2
+    );
+
+    const sigma = clamp(
+        r * c.glowRadiusFactor,
+        2.2,
+        16
+    ) / 2;
+
+    const half = Math.ceil(3.25 * sigma) + 1;
+    const size = 2 * half + 1;
+
+    const sprite = document.createElement('canvas');
+
+    sprite.width = size;
+    sprite.height = size;
+
+    const g = sprite.getContext('2d');
+    const im = g.createImageData(size, size);
+
+    for (let j = 0; j < size; j++) {
+        for (let i = 0; i < size; i++) {
+
+            const d2 =
+                (i - half) ** 2 +
+                (j - half) ** 2;
+
+            const p = (j * size + i) * 4;
+
+            const glow =
+                c.glowFraction *
+                Math.exp(-d2 / (2 * sigma * sigma));
+
+            const solid =
+                d2 <= core * core
+                    ? c.coreFraction
+                    : 0;
+
+            im.data[p] = 255;
+            im.data[p + 1] = 255;
+            im.data[p + 2] = 255;
+
+            im.data[p + 3] = Math.round(
+                255 * clamp(
+                    (glow + solid) / 1.4,
+                    0,
+                    1
+                )
+            );
+        }
+    }
+
+    g.putImageData(im, 0, 0);
+
+    sprites.push(sprite);
+}
+
+// Update and project stars
+function project(t, dt) {
+
+    const amp = c.amplitude * Math.PI / 180;
+
+    const yaw =
+        amp * Math.sin(TAU * t / c.yawPeriod);
+
+    const pitch =
+        amp * Math.sin(TAU * t / c.pitchPeriod);
+
+    const roll =
+        amp * Math.sin(TAU * t / c.rollPeriod);
+
+    const cy = Math.cos(yaw);
+    const syaw = Math.sin(yaw);
+
+    const cp = Math.cos(pitch);
+    const sp = Math.sin(pitch);
+
+    const cr = Math.cos(roll);
+    const sr = Math.sin(roll);
+
+    valid.fill(0);
+
+    for (let i = 0; i < N; i++) {
+
+        // Forward movement
+        z[i] -= c.speed * dt;
+
+        if (z[i] <= c.near) {
+            spawn(i, false);
+        }
+
+        // Camera rotation
+        const u = cr * x[i] + sr * y[i];
+        const v = -sr * x[i] + cr * y[i];
+        const w = z[i];
+
+        const a = cy * u - syaw * w;
+        const b = v;
+        const d = syaw * u + cy * w;
+
+        const X = a;
+        const Y = cp * b + sp * d;
+        const Z = -sp * b + cp * d;
+
+        if (Z <= c.near) {
+            continue;
+        }
+
+        // Perspective projection
+        const px = X * f / Z + W / 2;
+        const py = Y * f / Z + H / 2;
+
+        const margin = 128 * scale;
+
+        if (
+            px < -margin ||
+            px > W + margin ||
+            py < -margin ||
+            py > H + margin
+        ) {
+            continue;
+        }
+
+        sx[i] = px;
+        sy[i] = py;
+        valid[i] = 1;
+
+        // Perspective size
+        radius[i] = clamp(
+            c.radiusScale / Z,
+            c.radiusMin,
+            c.radiusMax
+        );
+
+        // Depth-dependent brightness
+        brightness[i] = clamp(
+            c.brightNear *
+            (1 - (Z - c.near) / (c.far - c.near)) +
+            c.brightFar,
+            c.brightMin,
+            c.brightMax
+        );
+    }
+}
+
+// Render stars
+function drawStars() {
+
+    for (let i = 0; i < N; i++) {
+
+        if (!valid[i]) {
+            continue;
+        }
+
+        const sprite = sprites[
+            Math.round(radius[i] * 4)
+        ];
+
+        const size = sprite.width * scale;
+
+        ctx.globalAlpha = Math.min(
+            1,
+            brightness[i] * 1.4 / 255
+        );
+
+        ctx.drawImage(
+            sprite,
+            sx[i] - size / 2,
+            sy[i] - size / 2,
+            size,
+            size
+        );
+    }
+}
+
+// Animation loop
+let previous = null;
+let time = 0;
+
+function frame(now) {
+
+    const dt = previous === null
+        ? 1 / 60
+        : Math.min(0.1, (now - previous) / 1000);
+
+    previous = now;
+    time += dt;
+
+    project(time, dt);
+
+    // Clear background
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+
+    // Additive star rendering
+    ctx.globalCompositeOperation = 'lighter';
+
+    drawStars();
+
+    ctx.globalAlpha = 1;
+
+    requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
+
+</script>
+</body>
+</html>
+

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cosmic web v5 — Organic Canvas</title><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000}canvas{display:block;width:100%;height:100%}#error{position:absolute;color:white;font:16px sans-serif;top:20px;left:20px}</style></head><body><canvas id="canvas"></canvas><div id="error"></div><script>
+'use strict';
+const CONFIG={stars:160000, fov:70, near:.2, far:120, speed:5, amplitude:10,yawPeriod:19,pitchPeriod:27,rollPeriod:41, voidSize:45, wallThickness:1.2, filamentStrength:.16, vertexStrength:1.0, vertexRadius:4.5, distortion:8.0, turbulence:2.8, wallStrength:.012, voidDensity:.00002, fieldWidth:180, fieldLength:180, radiusScale:85,radiusMin:1.5,radiusMax:9,brightness:1.35,resolutionScale:1};
+const c=CONFIG,canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d',{alpha:false});
+function main(){
+if(!ctx)throw Error('Canvas 2D is unavailable.');
+let seed=123456789;function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
+// Periodic, jittered Voronoi cells: the interiors are cosmic voids.
+const nx=Math.round(c.fieldWidth/c.voidSize),nz=Math.round(c.fieldLength/c.voidSize),s=c.voidSize,W=nx*s,L=nz*s;
+const centers=new Float32Array(nx*nx*nz*3);for(let i=0;i<centers.length;i++)centers[i]=.15+.7*rand();
+const mod=(a,b)=>((a%b)+b)%b;
+function density(x,y,z){
+ const t=2*Math.PI/W, u=2*Math.PI/L;
+ const ox=x,oy=y,oz=z;
+ x+=c.distortion*(Math.sin(oy*t*2+oz*u)+.5*Math.sin(oz*u*3));
+ y+=c.distortion*(Math.sin(oz*u*2+ox*t)+.5*Math.sin(ox*t*3));
+ z+=c.distortion*(Math.sin(ox*t*2+oy*t)+.5*Math.sin(oy*t*3));
+ x+=c.turbulence*(Math.sin(oy*t*7+oz*u*5)+.35*Math.sin(ox*t*13+oz*u*11));
+ y+=c.turbulence*(Math.sin(oz*u*7+ox*t*5)+.35*Math.sin(oy*t*11+ox*t*13));
+ z+=c.turbulence*(Math.sin(ox*t*7+oy*t*5)+.35*Math.sin(oz*u*13+oy*t*11));
+ let a=Infinity,b=Infinity,d=Infinity,e=Infinity;
+ const ix=Math.floor(x/s),iy=Math.floor(y/s),iz=Math.floor(z/s);
+ for(let k=-2;k<=2;k++)for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++){
+ const X=ix+i,Y=iy+j,Z=iz+k; const bx=Math.max(X*s-x,0,x-(X+1)*s),by=Math.max(Y*s-y,0,y-(Y+1)*s),bz=Math.max(Z*s-z,0,z-(Z+1)*s);if(bx*bx+by*by+bz*bz>=e)continue;const p=((mod(Z,nz)*nx+mod(Y,nx))*nx+mod(X,nx))*3;
+ const dx=x-(X+centers[p])*s,dy=y-(Y+centers[p+1])*s,dz=z-(Z+centers[p+2])*s;
+ const q=dx*dx+dy*dy+dz*dz;
+ if(q<a){e=d;d=b;b=a;a=q;}else if(q<b){e=d;d=b;b=q;}else if(q<d){e=d;d=q;}else if(q<e)e=q;
+ }
+ const r=Math.sqrt(a),g2=Math.sqrt(b)-r,g3=Math.sqrt(d)-r,g4=Math.sqrt(e)-r;
+ const wall=Math.exp(-Math.pow(g2/c.wallThickness,2)); 
+ const edge=Math.exp(-Math.pow(g3/c.wallThickness,2));
+ const node=Math.exp(-Math.pow(g4/c.vertexRadius,2)-Math.pow(g3/(c.vertexRadius*.65),2));
+ const approach=Math.exp(-Math.pow(g4/(c.vertexRadius*2),2));
+ return Math.min(1,c.voidDensity+c.wallStrength*wall+c.filamentStrength*edge*(.22+.78*approach)+c.vertexStrength*node);
+}
+// Precompute a weighted spatial grid; sample cells rather than rejecting
+// millions of uniformly distributed candidates in the entire volume.
+const points=new Float32Array(c.stars*4);
+const step=3, gx=Math.ceil(W/step), gz=Math.ceil(L/step);
+const weights=new Float64Array(gx*gx*gz);
+let cell=0,total=0,count=0,ready=false;
+const status=document.querySelector('#error');
+status.style.font='12px monospace';
+function build(){
+ const end=performance.now()+7;
+ while(cell<weights.length && performance.now()<end){
+  const i=cell%gx,j=Math.floor(cell/gx)%gx,k=Math.floor(cell/(gx*gx));
+  total+=density((i+.5)*W/gx,(j+.5)*W/gx,(k+.5)*L/gz);
+  weights[cell++]=total;
+ }
+ status.textContent='Mapping cosmic web '+Math.floor(cell/weights.length*100)+'%';
+ if(cell<weights.length)requestAnimationFrame(build);else requestAnimationFrame(generate);
+}
+function generate(){
+ const end=performance.now()+7;
+ while(count<c.stars && performance.now()<end){
+  const target=rand()*total;let lo=0,hi=weights.length-1;
+  while(lo<hi){const m=(lo+hi)>>>1;if(weights[m]<target)lo=m+1;else hi=m;}
+  const i=lo%gx,j=Math.floor(lo/gx)%gx,k=Math.floor(lo/(gx*gx));
+  // Sample a continuous trilinear density field: each grid node
+  // contributes a separable triangular kernel, not a uniform cube.
+  const tent=()=>rand()-rand();
+  const X=mod(i+.5+tent(),gx)*W/gx;
+  const Y=mod(j+.5+tent(),gx)*W/gx;
+  const Z=mod(k+.5+tent(),gz)*L/gz;
+  // Additional smooth, periodic substructure without voxel boundaries.
+  const t=2*Math.PI/W,u=2*Math.PI/L;
+  const detail=.5+.5*Math.sin(X*t*11+Math.sin(Y*t*7)+Z*u*9)*Math.cos(Y*t*13-Z*u*7);
+  if(rand()>.55+.45*detail)continue;
+  const p=count++*4;
+  points[p]=X-W/2;points[p+1]=Y-W/2;points[p+2]=Z;points[p+3]=.4+.6*rand();
+ }
+ status.textContent='Generating stars '+Math.floor(count/c.stars*100)+'%';
+ if(count<c.stars)requestAnimationFrame(generate);else{ready=true;status.textContent='';}
+}
+const sprites=[];
+for(let k=0;k<=Math.ceil(c.radiusMax*4);k++){
+ const r=Math.max(c.radiusMin,k/4),size=Math.ceil(r*3.5),s=document.createElement('canvas');s.width=s.height=size;
+ const g=s.getContext('2d'),im=g.createImageData(size,size);
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+ const d=Math.hypot((x+.5)*2/size-1,(y+.5)*2/size-1),p=(y*size+x)*4;
+ const u=Math.max(0,Math.min(1,(d-.3)/.2));
+ im.data[p]=im.data[p+1]=im.data[p+2]=255;im.data[p+3]=Math.min(255,255*(Math.exp(-d*d*7)*.72+(1-u*u*(3-2*u))*1.15));
+ }g.putImageData(im,0,0);sprites.push(s);
+}
+let cw,ch,scale,f;
+function resize(){cw=canvas.width=Math.max(1,Math.round(innerWidth*c.resolutionScale));ch=canvas.height=Math.max(1,Math.round(innerHeight*c.resolutionScale));scale=cw/1920;f=cw*.5/Math.tan(c.fov*Math.PI/360);}
+resize();addEventListener('resize',resize);
+let t=0,last=null;
+function frame(now){
+ t+=last===null?0:Math.min(.1,(now-last)/1000);last=now;
+ const amp=c.amplitude*Math.PI/180, yaw=amp*Math.sin(2*Math.PI*t/c.yawPeriod),pitch=amp*Math.sin(2*Math.PI*t/c.pitchPeriod),roll=amp*Math.sin(2*Math.PI*t/c.rollPeriod);
+ const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch),cr=Math.cos(roll),sr=Math.sin(roll),travel=t*c.speed%L;
+ ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.fillStyle='#000';ctx.fillRect(0,0,cw,ch);ctx.globalCompositeOperation='lighter';
+ for(let i=0;i<count*4;i+=4){
+ const x=points[i],y=points[i+1],z=(points[i+2]-travel+L)%L;
+ const u=cr*x+sr*y,v=-sr*x+cr*y,a=cy*u-sy*z,d=sy*u+cy*z,Z=-sp*v+cp*d;
+ if(Z<c.near||Z>c.far)continue;
+ const px=cw/2+a*f/Z,py=ch/2-(cp*v+sp*d)*f/Z;
+ if(px< -32||py< -32||px>cw+32||py>ch+32)continue;
+ const r=Math.max(c.radiusMin,Math.min(c.radiusMax,c.radiusScale/Z)),s=sprites[Math.round(r*4)],size=s.width*scale;
+ const q=Math.max(0,Math.min(1,(Z-c.far+15)/15));
+ ctx.globalAlpha=Math.min(1,c.brightness*points[i+3]*(1-.35*Z/c.far)*(1-q*q*(3-2*q)));
+ ctx.drawImage(s,px-size/2,py-size/2,size,size);
+ }ctx.globalAlpha=1;requestAnimationFrame(frame);
+}
+requestAnimationFrame(build);requestAnimationFrame(frame);
+}try{main()}catch(e){document.querySelector('#error').textContent=e.message;console.error(e);}
+</script></body></html>
